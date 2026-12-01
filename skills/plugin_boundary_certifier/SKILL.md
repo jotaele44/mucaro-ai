@@ -29,7 +29,7 @@ status: candidate
 ## Mandatory security and integration gates
 
 - The plugin execution broker **must** independently enforce OS file and network isolation, existing permission-engine decisions, execution time/memory limits, crash containment and a fresh content identity check. Python `-I`, a declared `network: none`, metadata inspection and approval alone are not sandboxing.
-- Keep plugin installation and activation independent from GitHub/Floot/online catalogs. Fetch/install/update are optional, explicitly online operations.
+- Keep plugin installation and activation independent from GitHub/online catalogs. Fetch/install/update are optional, explicitly online operations.
 - Before merging against Work output, compare Git blob SHA and imports; if Work independently implemented a loader, integrate the inspection boundary without overwriting or bypassing its existing approvals.
 
 **Current certification:** none recorded in this file. Record the frozen commit, interpreter, pytest version and the exact result of `backend/tests/test_plugin_boundary.py` with each certification run; a targeted Python pass never certifies the full repository, native packaging or OS-enforced runtime isolation, which remain OPEN.
