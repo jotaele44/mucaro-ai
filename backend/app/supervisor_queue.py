@@ -99,16 +99,13 @@ def claim(
     timestamp = time.time() if now is None else now
     with _connect(db_path) as db:
         db.execute("BEGIN IMMEDIATE")
-        predicates = ["state='QUEUED'"]
-        params: list[Any] = []
-        if read_only_only:
-            predicates.append("mutates_state=0")
-        if kind is not None:
-            predicates.append("json_extract(payload_json, '$.kind') = ?")
-            params.append(kind)
+        # One constant statement: both filters are switched by bound parameters, never by building SQL text.
         row = db.execute(
-            "SELECT * FROM supervisor_tasks WHERE " + " AND ".join(predicates)
-            + " ORDER BY created_at,task_id LIMIT 1", params,
+            "SELECT * FROM supervisor_tasks WHERE state='QUEUED'"
+            " AND (? = 0 OR mutates_state = 0)"
+            " AND (? IS NULL OR json_extract(payload_json, '$.kind') = ?)"
+            " ORDER BY created_at,task_id LIMIT 1",
+            (1 if read_only_only else 0, kind, kind),
         ).fetchone()
         if row is None:
             return None
