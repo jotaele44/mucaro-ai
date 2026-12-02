@@ -11,7 +11,7 @@ the operator, such as remote model APIs and governed web fetch/search/render.
 This is stricter than "works offline after setup." A prepared release package
 must be installable and launchable on its supported platform with the network
 disabled, without requiring Python, Node.js, Git, a package manager, a hosted
-backend, Floot, GitHub, or any other developer tool on the host.
+backend, GitHub, or any other developer tool on the host.
 
 ## Dependency classes
 
