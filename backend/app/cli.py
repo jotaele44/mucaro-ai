@@ -174,7 +174,9 @@ from .retrieval_quality_certification import (
     format_retrieval_quality_certification_text,
 )
 from .security import SecurityProfileError, build_security_report, enforce_startup_security
+from .engine_cli import register_engine_commands
 from .model_router import ModelProviderError, list_model_providers, model_provider_names, model_provider_status
+from .model_store import ModelStoreError
 from .operator_workflow_certification import (
     OPERATOR_WORKFLOW_OK,
     OPERATOR_WORKFLOW_PROFILE,
@@ -344,6 +346,8 @@ def build_parser() -> argparse.ArgumentParser:
     models_status.add_argument("provider", nargs="?", default=None, help="Provider name; defaults to the configured provider.")
     models_status.add_argument("--format", choices=["json", "text"], default="json", help="Output format.")
     models_status.set_defaults(handler=run_models_status)
+
+    register_engine_commands(subcommands)
 
     audit = subcommands.add_parser("audit", help="Audit product completion against the target objective.")
     audit_subcommands = audit.add_subparsers(dest="audit_command", required=True)
@@ -8992,6 +8996,9 @@ def main(argv: Sequence[str] | None = None, cfg: Settings = settings) -> int:
         emit_error(exc.status, exc.detail, getattr(args, "format", "json"))
         return exc.exit_code
     except ModelProviderError as exc:
+        emit_error(exc.status, exc.detail, getattr(args, "format", "json"))
+        return 2
+    except ModelStoreError as exc:
         emit_error(exc.status, exc.detail, getattr(args, "format", "json"))
         return 2
     except DirectoryPermissionError as exc:

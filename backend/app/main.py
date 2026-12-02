@@ -74,6 +74,8 @@ from .models import (
     ConversationModelConfig,
     ConversationRepoRequest,
     ConversationUpdateRequest,
+    ModelCopyRequest,
+    ModelImportRequest,
     ModelProbeRequest,
     ModelSettingsRequest,
     DirectoryPermissionRequest,
@@ -101,6 +103,7 @@ from .github_pull_requests import REPO_PATTERN as GITHUB_REPO_PATTERN
 from .governance_audit import list_governance_events
 from .permission_leases import verify_permission_lease_audit_chain
 from .model_settings import ModelSettingsError, public_model_settings, save_model_settings
+from .model_store import ModelStoreError, copy_model, import_model, list_models, remove_model, show_model
 from .multimodal import MULTIMODAL_SUFFIXES
 from .offline import build_offline_manifest
 from .memory import (
@@ -967,6 +970,50 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             raise api_error(exc.status, exc.detail) from exc
         except ModelProviderError as exc:
             raise api_error(exc.status, exc.detail, status_code=403) from exc
+
+    def model_store_error(exc: ModelStoreError) -> HTTPException:
+        status_code = {
+            "ERROR_MODEL_NOT_FOUND": 404,
+            "ERROR_MODEL_EXISTS": 409,
+            "ERROR_MODEL_IMPORT_NOT_PERMITTED": 403,
+            "ERROR_MODEL_STORE_DISK_FULL": 507,
+        }.get(exc.status, 400)
+        return api_error(exc.status, exc.detail, status_code=status_code)
+
+    @app.get("/engine/models")
+    def engine_models() -> dict:
+        try:
+            return list_models(cfg)
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.post("/engine/models/import")
+    def engine_model_import(req: ModelImportRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return import_model(req.path, req.name, cfg, replace=req.replace, capabilities=req.capabilities, actor="api")
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.post("/engine/models/copy")
+    def engine_model_copy(req: ModelCopyRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return copy_model(req.source, req.destination, cfg, actor="api")
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.get("/engine/models/{ref:path}")
+    def engine_model(ref: str) -> dict:
+        try:
+            return show_model(ref, cfg)
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.delete("/engine/models/{ref:path}")
+    def engine_model_remove(ref: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return remove_model(ref, cfg, actor="api")
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
 
     @app.get("/offline-manifest")
     def offline_manifest(offline: bool = False) -> dict:
