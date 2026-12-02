@@ -40,7 +40,7 @@ default and needs an access token.
 
 The release target is stricter than "offline after setup": a prepared platform package should
 install and launch with the public network disabled, without requiring host Python, Node, Git,
-package managers, compilers, containers, Floot, GitHub, or another hosted service for the declared
+package managers, compilers, containers, GitHub, or another hosted service for the declared
 offline core. Explicit remote model APIs and governed web fetch/search/render remain network
 capabilities by design. See `docs/RUNTIME_INDEPENDENCE.md` and
 `_architecture/runtime_independence_v1.json`.
