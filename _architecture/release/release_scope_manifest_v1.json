@@ -1460,6 +1460,60 @@
       "scope_state": "IN_SCOPE",
       "verification_method": "AUTOMATED_TEST",
       "crosswalk": []
+    },
+    {
+      "requirement_id": "SD-014",
+      "title": "Built-in local model engine: a supervised llama.cpp server process per loaded model on loopback, exposed as its own model provider beside the external loopback provider, with load, unload, keep-alive, a memory-fit check and crash recovery",
+      "source": "SCOPE_DELTA",
+      "requirement_class": "PRODUCT",
+      "scope_state": "IN_SCOPE",
+      "verification_method": "AUTOMATED_TEST",
+      "crosswalk": []
+    },
+    {
+      "requirement_id": "SD-015",
+      "title": "Local model store and operator-initiated pull: content-addressed GGUF blobs with named manifests; import, list, show, copy and remove; resumable, digest-verified download from Hugging Face",
+      "source": "SCOPE_DELTA",
+      "requirement_class": "PRODUCT",
+      "scope_state": "IN_SCOPE",
+      "verification_method": "AUTOMATED_TEST",
+      "crosswalk": []
+    },
+    {
+      "requirement_id": "SD-016",
+      "title": "Model API for other applications on its own listener with its own scoped keys: OpenAI-compatible and Ollama-compatible endpoints, off by default, never reaching sources, memory, tools or conversations",
+      "source": "SCOPE_DELTA",
+      "requirement_class": "PRODUCT",
+      "scope_state": "IN_SCOPE",
+      "verification_method": "AUTOMATED_TEST",
+      "crosswalk": []
+    },
+    {
+      "requirement_id": "SD-017",
+      "title": "Neural embedding retrieval: an explicit, opt-in retrieval strategy backed by an embedding model run by the built-in engine, built on request and never during ingest",
+      "source": "SCOPE_DELTA",
+      "requirement_class": "PRODUCT",
+      "scope_state": "IN_SCOPE",
+      "verification_method": "AUTOMATED_TEST",
+      "crosswalk": []
+    },
+    {
+      "requirement_id": "SD-018",
+      "title": "Model specification and create: a derived named model from a base model plus system prompt, chat template, parameters and adapters, with import of the common Modelfile directives",
+      "source": "SCOPE_DELTA",
+      "requirement_class": "PRODUCT",
+      "scope_state": "IN_SCOPE",
+      "verification_method": "AUTOMATED_TEST",
+      "crosswalk": []
+    },
+    {
+      "requirement_id": "SD-019",
+      "title": "Vision input for local models: multimodal projector layers in the model store, image parts through the model API and image attachments in the workbench",
+      "source": "SCOPE_DELTA",
+      "requirement_class": "PRODUCT",
+      "scope_state": "IN_SCOPE",
+      "verification_method": "AUTOMATED_TEST",
+      "crosswalk": []
     }
   ]
 }

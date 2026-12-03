@@ -59,6 +59,26 @@ class ModelProbeRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=2000)
 
 
+class ModelImportRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str | None = Field(default=None, max_length=250)
+    replace: bool = False
+    capabilities: list[str] | None = Field(default=None, max_length=8)
+
+
+class ModelCopyRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=250)
+    destination: str = Field(min_length=1, max_length=250)
+
+
+class EngineLoadRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=250)
+
+
+class EngineUnloadRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=250)
+
+
 class ConversationUpdateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
 

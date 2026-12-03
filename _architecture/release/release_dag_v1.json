@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-dag/1.0",
-  "updated_utc": "2026-11-23T15:34:32Z",
+  "updated_utc": "2026-12-02T00:00:00Z",
   "nodes": [
     {
       "node_id": "N00",
@@ -621,7 +621,8 @@
         "N23",
         "N21",
         "N18",
-        "N26"
+        "N26",
+        "N27"
       ],
       "state": "OPEN",
       "risk": "LOW",
@@ -656,6 +657,33 @@
       ],
       "blocker": null,
       "notes": "PASS: project-owner binding decision adopts the already hash-bound MUCARO_RELEASE_ENGINEERING_CONTRACT_V1 as the canonical Workbench Specification; denominator unchanged."
+    },
+    {
+      "node_id": "N27",
+      "title": "Built-in model runtime (engine, model store, model API)",
+      "requirement_ids": [
+        "SD-014",
+        "SD-015",
+        "SD-016",
+        "SD-017",
+        "SD-018",
+        "SD-019"
+      ],
+      "dependencies": [
+        "N13"
+      ],
+      "state": "OPEN",
+      "risk": "HIGH",
+      "user_value": "HIGH",
+      "downstream_unlock_value": "MEDIUM",
+      "expected_rework_cost": "HIGH",
+      "evidence_required": [
+        "model store, engine supervisor and model API tests against a scripted fake engine",
+        "live certification with a pinned llama.cpp server and a pinned small model",
+        "packaged macOS arm64 evidence that the bundled engine starts and loads a model"
+      ],
+      "blocker": null,
+      "notes": "OPEN: scope adopted 2026-12-02 (SD-014 to SD-019). Nothing implemented yet."
     }
   ]
 }
