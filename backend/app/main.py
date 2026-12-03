@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -74,6 +75,8 @@ from .models import (
     ConversationModelConfig,
     ConversationRepoRequest,
     ConversationUpdateRequest,
+    EngineLoadRequest,
+    EngineUnloadRequest,
     ModelCopyRequest,
     ModelImportRequest,
     ModelProbeRequest,
@@ -103,6 +106,8 @@ from .github_pull_requests import REPO_PATTERN as GITHUB_REPO_PATTERN
 from .governance_audit import list_governance_events
 from .permission_leases import verify_permission_lease_audit_chain
 from .model_settings import ModelSettingsError, public_model_settings, save_model_settings
+from .model_engine import EngineError, engine_status, reap_registered
+from .model_scheduler import SCHEDULER as ENGINE_SCHEDULER
 from .model_store import ModelStoreError, copy_model, import_model, list_models, remove_model, show_model
 from .multimodal import MULTIMODAL_SUFFIXES
 from .offline import build_offline_manifest
@@ -335,6 +340,9 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         require_remote_token(cfg, request.scope)
         return require_operator_auth(cfg, authorization=authorization, x_mucaro_token=x_mucaro_token)
 
+    # Engines left running by a Mucaro that was killed are stopped here; with no registry file this does nothing.
+    with contextlib.suppress(OSError, ValueError):
+        reap_registered(cfg)
     app = FastAPI(title="Mucaro AI", version="0.1.24", dependencies=[Depends(require_auth_unless_public)])
     app.add_middleware(BrowserRequestGuardMiddleware, cfg=cfg)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -979,6 +987,37 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             "ERROR_MODEL_STORE_DISK_FULL": 507,
         }.get(exc.status, 400)
         return api_error(exc.status, exc.detail, status_code=status_code)
+
+    def engine_error(exc: EngineError) -> HTTPException:
+        status_code = {
+            "ERROR_MODEL_NOT_FOUND": 404,
+            "ERROR_ENGINE_MODEL_NOT_LOADED": 404,
+            "ERROR_ENGINE_BUSY": 409,
+            "ERROR_PERMISSION_DENIED": 403,
+            "ERROR_ENGINE_MODEL_TOO_LARGE": 507,
+            "ERROR_ENGINE_BINARY_NOT_FOUND": 503,
+            "ERROR_ENGINE_START_FAILED": 503,
+            "ERROR_ENGINE_START_TIMEOUT": 504,
+        }.get(exc.status, 400)
+        return api_error(exc.status, exc.detail, status_code=status_code)
+
+    @app.get("/engine/ps")
+    def engine_ps() -> dict:
+        return {**ENGINE_SCHEDULER.ps(cfg), "engine": engine_status(cfg)}
+
+    @app.post("/engine/load")
+    def engine_load(req: EngineLoadRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return ENGINE_SCHEDULER.load(req.model, cfg)
+        except EngineError as exc:
+            raise engine_error(exc) from exc
+
+    @app.post("/engine/unload")
+    def engine_unload(req: EngineUnloadRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return ENGINE_SCHEDULER.unload(req.model, cfg)
+        except EngineError as exc:
+            raise engine_error(exc) from exc
 
     @app.get("/engine/models")
     def engine_models() -> dict:

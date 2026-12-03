@@ -71,6 +71,14 @@ class ModelCopyRequest(BaseModel):
     destination: str = Field(min_length=1, max_length=250)
 
 
+class EngineLoadRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=250)
+
+
+class EngineUnloadRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=250)
+
+
 class ConversationUpdateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
 

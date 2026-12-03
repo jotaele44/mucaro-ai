@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-acceptance-ledger/1.0",
-  "updated_utc": "2026-12-02T00:00:00Z",
+  "updated_utc": "2026-12-03T00:00:00Z",
   "rows": [
     {
       "requirement_id": "GOAL-001",
@@ -3129,8 +3129,15 @@
       "requirement_id": "SD-014",
       "requirement_text": "Built-in local model engine: a supervised llama.cpp server process per loaded model on loopback, exposed as its own model provider beside the external loopback provider, with load, unload, keep-alive, a memory-fit check and crash recovery",
       "scope_state": "IN_SCOPE",
-      "implementation_state": "ABSENT",
-      "implementation_refs": [],
+      "implementation_state": "PARTIAL",
+      "implementation_refs": [
+        "backend/app/model_engine.py",
+        "backend/app/model_scheduler.py",
+        "backend/app/model_router.py",
+        "backend/app/engine_cli.py",
+        "backend/tests/test_model_engine.py",
+        "backend/tests/fake_llama_server.py"
+      ],
       "dependencies": [],
       "positive_gate": null,
       "negative_gate": null,
@@ -3139,14 +3146,20 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: adopted 2026-12-02, not yet implemented."
+      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented and tested against a scripted stand-in for llama-server on Linux. Not done: the engine executable is not bundled (Phase 5), and no run against a real llama-server with a real model has been made (Phase 9), so no gate or evidence is claimed."
     },
     {
       "requirement_id": "SD-015",
       "requirement_text": "Local model store and operator-initiated pull: content-addressed GGUF blobs with named manifests; import, list, show, copy and remove; resumable, digest-verified download from Hugging Face",
       "scope_state": "IN_SCOPE",
-      "implementation_state": "ABSENT",
-      "implementation_refs": [],
+      "implementation_state": "PARTIAL",
+      "implementation_refs": [
+        "backend/app/gguf_meta.py",
+        "backend/app/model_store.py",
+        "backend/app/engine_cli.py",
+        "schemas/model_manifest.schema.json",
+        "backend/tests/test_model_store.py"
+      ],
       "dependencies": [],
       "positive_gate": null,
       "negative_gate": null,
@@ -3155,7 +3168,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: adopted 2026-12-02, not yet implemented."
+      "notes": "OPEN: the store (import, list, show, copy, remove) is implemented and tested on generated GGUF headers. Not done: download from Hugging Face (Phase 3); the header reader has not been run on a real model file."
     },
     {
       "requirement_id": "SD-016",

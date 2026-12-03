@@ -175,6 +175,8 @@ from .retrieval_quality_certification import (
 )
 from .security import SecurityProfileError, build_security_report, enforce_startup_security
 from .engine_cli import register_engine_commands
+from .model_engine import EngineError
+from .model_scheduler import shutdown_all as shutdown_engines
 from .model_router import ModelProviderError, list_model_providers, model_provider_names, model_provider_status
 from .model_store import ModelStoreError
 from .operator_workflow_certification import (
@@ -8980,7 +8982,10 @@ def run_serve(args: argparse.Namespace, cfg: Settings) -> int:
     except SecurityProfileError as exc:
         emit_error(exc.status, exc.detail)
         return 2
-    uvicorn.run("backend.app.main:app", host=args.host, port=args.port, reload=args.reload)
+    try:
+        uvicorn.run("backend.app.main:app", host=args.host, port=args.port, reload=args.reload)
+    finally:
+        shutdown_engines()
     return 0
 
 
@@ -8998,7 +9003,7 @@ def main(argv: Sequence[str] | None = None, cfg: Settings = settings) -> int:
     except ModelProviderError as exc:
         emit_error(exc.status, exc.detail, getattr(args, "format", "json"))
         return 2
-    except ModelStoreError as exc:
+    except (ModelStoreError, EngineError) as exc:
         emit_error(exc.status, exc.detail, getattr(args, "format", "json"))
         return 2
     except DirectoryPermissionError as exc:
