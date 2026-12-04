@@ -157,7 +157,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
   // Empty state (F01).
-  await page.getByRole("heading", { name: "What should Mucaro work on?" }).waitFor();
+  await page.getByRole("heading", { name: "¿En qué trabajamos?" }).waitFor();
   check("empty conversation state", viewport, true);
   const send0 = page.getByRole("button", { name: "Send message" });
   check("empty send is disabled (F05)", viewport, await send0.isDisabled());
@@ -755,7 +755,7 @@ async function offlineScenario(browser, base, viewport, contextOptions, stopBack
   const context = await browser.newContext({ ...contextOptions, baseURL: base });
   const page = await context.newPage();
   await page.goto("/");
-  await page.getByRole("heading", { name: "What should Mucaro work on?" }).waitFor();
+  await page.getByRole("heading", { name: "¿En qué trabajamos?" }).waitFor();
   await stopBackend();
   // The page polls every 15 s; a network "online" event asks for an immediate check, as a phone regaining signal does.
   await page.evaluate(() => window.dispatchEvent(new Event("online")));

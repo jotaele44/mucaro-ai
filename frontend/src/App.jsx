@@ -14,6 +14,7 @@ import { CodeWorkspace, GisWorkspace, OcrWorkspace } from "./components/workspac
 import { useOnline } from "./online.js";
 
 const WORKSPACES = [
+  { id: "inicio", label: "Inicio" },
   { id: "chat", label: "Chat" },
   { id: "workbench", label: "Workbench" },
   { id: "sources", label: "Sources" },
@@ -51,7 +52,7 @@ function persist(key, value) {
 const locked = (current, reason) => (current.state === "locked" && current.reason === reason ? current : { state: "locked", reason });
 
 export function App() {
-  const [view, setView] = useState("chat");
+  const [view, setView] = useState("inicio");
   const [conversations, setConversations] = useState([]);
   // False until the list has been read once: an empty list before that says nothing about what was seen.
   const [listLoaded, setListLoaded] = useState(false);
@@ -334,11 +335,16 @@ export function App() {
         )}
         {health.state === "checking" && <p className="muted center pad">Starting…</p>}
         {health.state === "locked" && <TokenGate reason={health.reason} busy={gateBusy} onSubmit={submitToken} onRetry={retry} />}
-        {health.state === "ok" && view === "chat" && (
+        {health.state === "ok" && (view === "chat" || view === "inicio") && (
           <ChatView
+            key={view}
+            home={view === "inicio"}
+            recent={conversations.find(row => row.conversation_id === activeId) || conversations[0]}
+            onResumeChat={openConversation}
+            onNavigate={setView}
             reconnect={reconnect}
-            conversationId={activeId}
-            onConversationCreated={(id) => setActiveId(id)}
+            conversationId={view === "inicio" ? null : activeId}
+            onConversationCreated={openConversation}
             onConversationsChanged={loadConversations}
             onOpenTasks={() => setTasksOpen(true)}
             announce={announce}

@@ -1,0 +1,29 @@
+name: Inicio prototype journey
+on:
+  push:
+    branches: [prototype/inicio-local-3aec6883]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-source:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: python -m pip install -e ".[dev]" playwright==1.62.0
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: python -m playwright install chromium
+      - run: python qa/inicio_journey.py
+      - run: python -m pytest -q backend/tests/test_work_runs.py backend/tests/test_agent_checkpoint_process_recovery.py backend/tests/test_offline_independence.py

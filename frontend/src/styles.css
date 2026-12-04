@@ -1627,3 +1627,13 @@ html {
   flex-wrap: wrap;
   margin: 6px 0;
 }
+
+/* The desk shares Chat's model, composer and evidence stream. */
+.inicio { color-scheme:dark; --bg:#131f28; --surface:#1c2c36; --surface-2:#243844; --text:#fff6e5; --muted:#c3cdcb; --border:#50606a; --accent:#ffce92; --accent-text:#322619; color:var(--text); background:var(--bg) }
+.inicio > .chat-header {display:none}
+.inicio .feed {background:linear-gradient(150deg,#214557,#172733 54%,#332d2c);padding:clamp(12px,3vw,44px)}
+.inicio-desk {max-width:1000px;margin:0 auto;display:grid;grid-template-columns:minmax(160px,.8fr) minmax(0,1.2fr);align-items:center;gap:clamp(16px,4vw,64px)}
+.inicio-identity {text-align:center}.inicio-identity img{max-width:55%;height:auto}.inicio-identity h1{font:700 clamp(36px,5vw,68px)/1 Georgia,serif;margin:9px 0}.inicio-identity p{color:#e3d1b5}
+.inicio-panel {border:1px solid #60737c;border-radius:16px;padding:clamp(16px,2vw,30px);background:#182730}.inicio-panel h2{margin:0 0 1rem}.inicio-panel nav,.inicio-selection{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.inicio-panel button{border:1px solid var(--border);border-radius:8px;padding:8px 11px;background:var(--surface-2);color:var(--text)}.inicio-panel strong{width:100%;overflow-wrap:anywhere}.inicio-panel p:empty{display:none}.inicio-panel label:focus-within{outline:2px solid var(--focus)}
+@media(max-width:720px){.inicio-desk{grid-template-columns:1fr;gap:10px}.inicio-identity{display:flex;align-items:center;text-align:left;gap:15px}.inicio-identity img{width:72px}.inicio-identity p{margin:4px 0}.inicio .empty-state{padding:12px}}
+.inicio-panel .composer{padding:0;margin:12px 0 16px;border:0;background:transparent}.inicio-panel .composer-box{background:#101e28}.inicio-panel .composer-box textarea{color:var(--text)}.inicio .feed{flex:1}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, streamRunEvents } from "../api.js";
 import { copyFailureMessage, copyText } from "../clipboard.js";
 import { ACTIVE_STATES, deriveRun, transcriptText } from "../feed.js";
+import { Inicio } from "./Inicio.jsx";
 import { Composer } from "./Composer.jsx";
 import { ConfirmSheet } from "./ConfirmSheet.jsx";
 import { EvidencePanel } from "./EvidencePanel.jsx";
@@ -88,12 +89,13 @@ function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, annou
   );
 }
 
-export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenTasks, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory }) {
+export function ChatView({ home = false, recent, onResumeChat, onNavigate, reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenTasks, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory }) {
   const [conversation, setConversation] = useState(null);
   // The model for a chat that has not started yet; it becomes the conversation's model on the first message.
   const [draftModel, setDraftModel] = useState(() => modelOf(defaultOptions));
   const [modelOpen, setModelOpen] = useState(false);
   // The repository for a chat that has not started yet; it is bound when the first message creates the chat.
+  const [pendingSource, setPendingSource] = useState(false);
   const [draftRepo, setDraftRepo] = useState(null);
   const [repoOpen, setRepoOpen] = useState(false);
   const [runs, setRuns] = useState(new Map());
@@ -396,8 +398,28 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
   }
 
   const empty = !loading && !views.length && !legacyTurns.length && !entryContext?.entry;
+  const composer = (
+      <Composer
+        conversationId={conversationId}
+        modes={modes}
+        mode={mode}
+        onModeChange={setMode}
+        onSend={send}
+        onStop={stop}
+        activeRun={Boolean(activeRun)}
+        queued={queued}
+        onCancelQueued={cancelQueued}
+        onEditQueued={async (run, prompt) => {
+          await api.editQueuedRun(run.run_id, prompt, run.version);
+          const runList = await api.conversationRuns(conversationId);
+          setSummaries(runList.runs);
+          announce("Queued message updated.");
+        }}
+        disabled={pendingSource}
+      />
+  );
   return (
-    <section className="chat" aria-label="Conversation">
+    <section className={home ? "chat inicio" : "chat"} aria-label="Conversation">
       <header className="chat-header">
         <div className="chat-title">
           <h1>{conversation?.title || "New conversation"}</h1>
@@ -447,10 +469,11 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         )}
         {conversationId && modelOpen && <ModelSetup value={chatModel} onChange={changeModel} announce={announce} />}
         {conversationId && repoOpen && <RepoSetup value={conversation?.repo || null} onSave={saveRepo} />}
+        {home && <Inicio composer={composer} recent={recent} onResume={onResumeChat} onNavigate={onNavigate} onPendingChange={setPendingSource} />}
         {empty && (
           <div className="empty-state">
-            <h2>What should Mucaro work on?</h2>
-            <p className="muted">Ask about your sources, or use a command such as <code>/status</code> or <code>/fetch https://…</code>. Actions always ask before they run unless you choose Auto for local read-only tools.</p>
+            {!home && <h2>What should Mucaro work on?</h2>}
+            {!home && <p className="muted">Ask about your sources, or use a command such as <code>/status</code> or <code>/fetch https://…</code>. Actions always ask before they run unless you choose Auto for local read-only tools.</p>}
             {!conversationId && <ModelSetup value={draftModel} onChange={changeModel} announce={announce} />}
             {!conversationId && (
               <details className="repo-details">
@@ -517,24 +540,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         </p>
       )}
 
-      <Composer
-        conversationId={conversationId}
-        modes={modes}
-        mode={mode}
-        onModeChange={setMode}
-        onSend={send}
-        onStop={stop}
-        activeRun={Boolean(activeRun)}
-        queued={queued}
-        onCancelQueued={cancelQueued}
-        onEditQueued={async (run, prompt) => {
-          await api.editQueuedRun(run.run_id, prompt, run.version);
-          const runList = await api.conversationRuns(conversationId);
-          setSummaries(runList.runs);
-          announce("Queued message updated.");
-        }}
-        disabled={false}
-      />
+      {!home && composer}
       {citation && <EvidencePanel citation={citation} onClose={() => setCitation(null)} />}
     </section>
   );
