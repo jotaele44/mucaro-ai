@@ -96,6 +96,12 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
     setSending(true);
     try {
       await onSend(prompt);
+      // The first successful turn can unmount Inicio before the empty draft effect runs.
+      try {
+        if (window.localStorage.getItem(storageKey) === text) window.localStorage.removeItem(storageKey);
+      } catch {
+        /* storage can be unavailable in private windows */
+      }
       setText("");
     } finally {
       setSending(false);

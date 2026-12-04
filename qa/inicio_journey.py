@@ -63,9 +63,12 @@ def run():
             expect(page.get_by_text("fragmentos añadidos", exact=False)).to_be_visible()
             page.locator("#composer-input").fill(QUESTION)
             page.locator("#composer-input").press("Control+Enter")
+            expect(page.get_by_role("button", name="Send message")).to_be_visible()
             chip = page.locator(".citation-chip").first
             chip.click(timeout=25000)
             expect(page.get_by_text(hashlib.sha256(SAMPLE).hexdigest(), exact=True)).to_be_visible()
+            assert page.evaluate('localStorage.getItem("mucaro.draft.new")') is None
+
             def saved_answer():
                 page.keyboard.press("Escape")
                 page.get_by_role("button", name="Artifacts", exact=True).click()
