@@ -244,7 +244,7 @@ export function App() {
 
   const visible = conversations.filter((row) => row.title.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className="app" data-sidebar={sidebar.open ? "open" : "closed"} style={{ "--sidebar-opacity": sidebar.opacity }}>
+    <div className="app" data-sidebar={sidebar.open ? "open" : "closed"} data-instant={sidebar.instant ? "true" : undefined} style={{ "--sidebar-opacity": sidebar.opacity }}>
       <a className="skip-link" href="#main">Skip to content</a>
       <Sidebar
         id="app-sidebar"

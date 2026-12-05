@@ -40,6 +40,18 @@ export function useSidebar() {
   const [saved] = useState(read);
   const [desktopOpen, setDesktopOpen] = useState(typeof saved.desktopOpen === "boolean" ? saved.desktopOpen : true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Crossing the breakpoint swaps the layout at once; only a person's toggle animates.
+  const [lastMobile, setLastMobile] = useState(mobile);
+  const [instant, setInstant] = useState(false);
+  if (lastMobile !== mobile) {
+    setLastMobile(mobile);
+    setInstant(true);
+  }
+  useEffect(() => {
+    if (!instant) return undefined;
+    const timer = setTimeout(() => setInstant(false), 450);
+    return () => clearTimeout(timer);
+  }, [instant]);
   const [opacity, setOpacityState] = useState(() => clampOpacity(saved.opacity ?? SIDEBAR_OPACITY.initial));
   const toggleRef = useRef(null);
   const closeRef = useRef(null);
@@ -100,7 +112,7 @@ export function useSidebar() {
   }), []);
 
   return {
-    mobile, open, overlay, setOpen, toggle, closeOnMobile, swipe, toggleRef, closeRef,
+    mobile, instant, open, overlay, setOpen, toggle, closeOnMobile, swipe, toggleRef, closeRef,
     opacity,
     setOpacity: useCallback((value) => setOpacityState(clampOpacity(value)), []),
     resetOpacity: useCallback(() => setOpacityState(SIDEBAR_OPACITY.initial), []),

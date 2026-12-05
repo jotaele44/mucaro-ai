@@ -178,6 +178,12 @@ textarea {
   transition: transform var(--sidebar-motion), opacity var(--sidebar-motion), visibility 0s;
 }
 
+/* A layout change (crossing 768px) is not animated. */
+.sidebar[data-instant="true"],
+.app[data-instant="true"] {
+  transition: none !important;
+}
+
 /* Hidden means gone: after the slide-out the panel is also visibility:hidden, so it cannot take focus. */
 .sidebar[data-open="false"] {
   opacity: 0;

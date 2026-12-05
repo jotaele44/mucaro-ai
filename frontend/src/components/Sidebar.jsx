@@ -94,6 +94,7 @@ export function Sidebar({
       className="sidebar"
       aria-label="Primary"
       data-open={sidebar.open}
+      data-instant={sidebar.instant ? "true" : undefined}
       inert={locked || !sidebar.open}
       {...sidebar.swipe}
     >
