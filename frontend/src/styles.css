@@ -250,9 +250,9 @@ textarea {
   .sidebar[data-open="true"] li:nth-child(n + 8) { animation-delay: 140ms; }
 }
 
+/* Rows only move: fading them would make a contrast scan read half-transparent text mid-animation. */
 @keyframes sidebar-row {
   from {
-    opacity: 0;
     transform: translateY(6px);
   }
 }
