@@ -55,3 +55,26 @@ def test_read_only_requeue_and_fencing(tmp_path):
     assert finish(db, task_id="one", worker_id="w2", generation=new["generation"],
                   receipt={"ok": True}, succeeded=True, now=19)
     assert get_task(db, "one")["state"] == "COMPLETED"
+
+
+def test_claim_filters_by_kind_and_read_only_in_every_combination(tmp_path) -> None:
+    db = tmp_path / "filters.sqlite3"
+    rows = [("a", "probe", True), ("b", "probe", False), ("c", "other", False), ("d", "it's \"quoted\"", False)]
+    for index, (task_id, kind, mutates) in enumerate(rows):
+        enqueue(db, task_id=task_id, idempotency_key=f"key-{task_id}", payload={"kind": kind}, mutates_state=mutates, now=100.0 + index)
+
+    def first(**filters):
+        fresh = tmp_path / f"copy-{len(list(tmp_path.iterdir()))}.sqlite3"
+        fresh.write_bytes(db.read_bytes())
+        claimed = claim(fresh, worker_id="w", now=200.0, **filters)
+        return claimed["task_id"] if claimed else None
+
+    assert first() == "a"  # oldest queued task, no filter
+    assert first(read_only_only=True) == "b"
+    assert first(kind="other") == "c"
+    assert first(kind="probe") == "a"
+    assert first(kind="probe", read_only_only=True) == "b"
+    assert first(kind="missing") is None
+    # The kind is a bound value, never SQL text.
+    assert first(kind="it's \"quoted\"") == "d"
+    assert first(kind="probe' OR '1'='1") is None
