@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from typing import Any
 
 from .config import Settings
+from .engine_source import materialize_engine
 from .model_engine import engine_status, list_registered, reap_registered
 from .model_store import MODEL_CAPABILITIES, copy_model, import_model, list_models, remove_model, show_model
 
@@ -121,6 +123,22 @@ def run_engine_run(args: argparse.Namespace, cfg: Settings) -> int:
     return 0
 
 
+def run_engine_fetch_binary(args: argparse.Namespace, cfg: Settings) -> int:
+    payload = materialize_engine(
+        manifest_path=Path(args.manifest) if args.manifest else None,
+        target=args.target,
+        destination=Path(args.dest) if args.dest else None,
+        archive=Path(args.archive) if args.archive else None,
+        cfg=cfg,
+    )
+    if args.format == "text":
+        print(f"installed {payload['release']} for {payload['target']}: {payload['member_count']} files, {_size(payload['total_bytes'])}")
+        print(payload["directory"])
+    else:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return 0
+
+
 def register_engine_commands(subcommands: Any) -> None:
     engine = subcommands.add_parser("engine", help="Manage the local model store and the built-in engine.")
     commands = engine.add_subparsers(dest="engine_command", required=True)
@@ -155,3 +173,12 @@ def register_engine_commands(subcommands: Any) -> None:
     runner = add("run", "Answer one prompt with a model from the store, without sources.", run_engine_run)
     runner.add_argument("model", help="Model reference.")
     runner.add_argument("prompt", help="The prompt.")
+    fetcher = add(
+        "fetch-binary",
+        "Download the pinned engine build for a source checkout, verify it and install it. Packaged apps carry their own.",
+        run_engine_fetch_binary,
+    )
+    fetcher.add_argument("--target", default=None, help="Pinned target, for example linux-x64 or macos-arm64. Defaults to this computer.")
+    fetcher.add_argument("--dest", default=None, help="Directory to install into. Defaults to Mucaro's runtime/bin.")
+    fetcher.add_argument("--manifest", default=None, help="Pinned engine manifest. Defaults to packaging/engine/llama-cpp.json.")
+    fetcher.add_argument("--archive", default=None, help="Use an already downloaded release archive instead of downloading.")

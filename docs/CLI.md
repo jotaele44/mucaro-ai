@@ -1448,6 +1448,12 @@ The engine is `llama-server` from llama.cpp, started by Mucaro as a separate pro
 Mucaro looks for it in its own `runtime/bin` directory; a source checkout also accepts one on `PATH`. The
 process listens on `127.0.0.1` only and accepts requests only with a key Mucaro generates for it.
 
+A source checkout gets the engine with `mucaro engine fetch-binary`. It downloads the one llama.cpp build pinned
+in `packaging/engine/llama-cpp.json` (currently `b12774`, MIT licence), checks the archive and every installed
+file against the sizes and SHA-256 values in that file, and installs them into `runtime/bin`, which git ignores.
+Pinned targets are `linux-x64` and `macos-arm64`. `--archive FILE` installs from an archive you already have,
+`--dest DIR` installs elsewhere. The command installs files; it does not start the engine.
+
 Choose it with `--provider builtin_engine` (or "Built-in engine" in the app) and name a model from the store:
 
 ```bash
