@@ -1420,6 +1420,81 @@ Tool call state is stored under `data/processed/tool_calls.json`. Audit events
 are stored under `data/processed/tool_audit_log.json`. These files are local
 runtime state and should not be committed.
 
+## Built-in Model Engine
+
+Mucaro can run a model itself, without Ollama, LM Studio or another model server. Two parts do this: a model
+store that holds model files, and an engine that runs one of them.
+
+Status: the store and the engine are implemented and tested, but the engine has only been tested against a
+scripted stand-in for `llama-server`. No real model has been loaded yet, packaged releases do not include the
+engine executable, and models cannot be downloaded yet (import a file you already have).
+
+### Model store
+
+The store keeps GGUF model files under `<data dir>/models` (set `MUCARO_AI_MODELS_DIR` to an absolute path to
+move it). A file is stored once, under its SHA-256, and named by a reference `[namespace/]name[:tag]`.
+
+| Command | Purpose |
+|---|---|
+| `mucaro engine import PATH [--name REF] [--replace] [--capability C]` | Copy a GGUF file into the store. The folder must be one Mucaro has been granted (`mucaro permissions grant`) |
+| `mucaro engine list` | List the models in the store |
+| `mucaro engine show MODEL` | Show one model and its manifest |
+| `mucaro engine cp SOURCE DESTINATION` | Give a model a second name; the weights are not copied |
+| `mucaro engine rm MODEL` | Remove a name; the weights are deleted when no other name uses them |
+
+### Engine
+
+The engine is `llama-server` from llama.cpp, started by Mucaro as a separate process for each loaded model.
+Mucaro looks for it in its own `runtime/bin` directory; a source checkout also accepts one on `PATH`. The
+process listens on `127.0.0.1` only and accepts requests only with a key Mucaro generates for it.
+
+A source checkout gets the engine with `mucaro engine fetch-binary`. It downloads the one llama.cpp build pinned
+in `packaging/engine/llama-cpp.json` (currently `b12774`, MIT licence), checks the archive and every installed
+file against the sizes and SHA-256 values in that file, and installs them into `runtime/bin`, which git ignores.
+Pinned targets are `linux-x64` and `macos-arm64`. `--archive FILE` installs from an archive you already have,
+`--dest DIR` installs elsewhere. The command installs files; it does not start the engine.
+
+Choose it with `--provider builtin_engine` (or "Built-in engine" in the app) and name a model from the store:
+
+```bash
+mucaro engine import ~/models/some-model.Q4_K_M.gguf --name some-model
+mucaro ask "How does source lineage work?" --provider builtin_engine --model some-model
+mucaro engine run some-model "Say hello" --format text
+```
+
+| Command | Purpose |
+|---|---|
+| `mucaro engine run MODEL PROMPT` | Answer one prompt with a model from the store, without sources |
+| `mucaro engine ps` | List running engine processes for this data directory, including those of a running Mucaro app |
+| `mucaro engine stop` | Stop every running engine process for this data directory |
+
+Each `mucaro` command is its own process: `engine run` loads the model, answers, and unloads it when the
+command ends. The app and `mucaro serve` keep a model loaded between questions.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MUCARO_AI_ENGINE_MODEL` | first model in the store | Model used when a request names none |
+| `MUCARO_AI_ENGINE_KEEP_ALIVE` | `300` | Seconds an idle model stays loaded; `0` unloads after each request, a negative value never unloads |
+| `MUCARO_AI_ENGINE_MAX_LOADED` | `1` | Models loaded at once; idle models are unloaded, least recently used first, to make room |
+| `MUCARO_AI_ENGINE_CONTEXT` | `8192` | Context size ceiling in tokens; a model with a smaller limit uses its own |
+| `MUCARO_AI_ENGINE_MEMORY_FRACTION` | `0.75` | Share of physical memory the engine may plan for |
+| `MUCARO_AI_ENGINE_START_TIMEOUT` | `180` | Seconds to wait for a model to load |
+| `MUCARO_AI_ENGINE_TIMEOUT` | `300` | Seconds to wait for an answer |
+
+| Status | Meaning |
+|---|---|
+| `ERROR_ENGINE_BINARY_NOT_FOUND` | No `llama-server` in this Mucaro runtime |
+| `ERROR_ENGINE_MODEL_NOT_INSTALLED` | The named model is not in the store, or the store has no chat model |
+| `ERROR_ENGINE_MODEL_TOO_LARGE` | The weights plus a fixed allowance exceed the memory budget; nothing was started |
+| `ERROR_ENGINE_BUSY` | Another model is answering a request and this one cannot be loaded beside it |
+| `ERROR_ENGINE_START_FAILED` | The engine exited while loading the model; the detail carries its last output |
+| `ERROR_ENGINE_START_TIMEOUT` | The engine did not become ready in time and was stopped |
+| `ERROR_ENGINE_CRASHED` | The engine died while answering, was started again once, and died again |
+| `ERROR_PERMISSION_DENIED` | This edition of Mucaro may not start processes (Mac App Store edition) |
+
+If Mucaro is killed, its engine processes keep running. They are stopped the next time Mucaro starts, or by
+`mucaro engine stop`.
+
 ## Live Model Mode
 
 Mock mode is the default. To use Anthropic live mode, install the optional dependency group and opt in explicitly:

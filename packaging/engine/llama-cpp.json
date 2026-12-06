@@ -1,0 +1,298 @@
+{
+  "schema_version": "mucaro-engine-source/1.0",
+  "id": "llama-cpp",
+  "tool": "llama-server",
+  "project": "ggml-org/llama.cpp",
+  "project_url": "https://github.com/ggml-org/llama.cpp",
+  "release": "b12774",
+  "license": {
+    "spdx": "MIT",
+    "copyright": "Copyright (c) 2023-2026 The ggml authors",
+    "installed_as": "LICENSE.llama-cpp"
+  },
+  "notes": [
+    "The release archive links its libraries through symlinks. Each library is installed once, as a regular file under the name the loader asks for, so the installed directory holds no symlinks.",
+    "Every library is found through an $ORIGIN (Linux) or @loader_path (macOS) search path, so all members must stay in one directory."
+  ],
+  "targets": {
+    "linux-x64": {
+      "platform": "linux",
+      "machine": "x86_64",
+      "asset_name": "llama-b12774-bin-ubuntu-x64.tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz",
+      "bytes": 23454685,
+      "sha256": "ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb",
+      "archive_root": "llama-b12774",
+      "archive_policy": {
+        "max_members": 400,
+        "max_regular_bytes": 200000000,
+        "member_count": 62,
+        "total_regular_bytes": 60177902
+      },
+      "members": [
+        {
+          "source": "llama-server",
+          "install": "llama-server",
+          "bytes": 30840,
+          "sha256": "2e383eede72501203426da5e447e11eedce0b405dce47a9a9bd9ba2e820645d1",
+          "executable": true
+        },
+        {
+          "source": "libllama-server-impl.so",
+          "install": "libllama-server-impl.so",
+          "bytes": 8043960,
+          "sha256": "f7cdfa1d3b27e910380cd1be4955aa4418ce3abfeab689563b8ca007a0e94d91",
+          "executable": true
+        },
+        {
+          "source": "libllama-common.so.1.1.0",
+          "install": "libllama-common.so.1",
+          "bytes": 7228112,
+          "sha256": "7c8ce0aec6c2e220ea7e9f40022e161f29858bf39ad9ef2bfaf81e05de42db86",
+          "executable": true
+        },
+        {
+          "source": "libmtmd.so.1.1.0",
+          "install": "libmtmd.so.1",
+          "bytes": 3045064,
+          "sha256": "3a536b3c07803784dce43d863a5de15e96bd25bbcd3a5ba3d3062516947fd3f2",
+          "executable": true
+        },
+        {
+          "source": "libllama.so.1.1.0",
+          "install": "libllama.so.1",
+          "bytes": 5972024,
+          "sha256": "c42270c52e5bf22757d57fccdab25a48b0c5af794daf459bc40420505a4a5586",
+          "executable": true
+        },
+        {
+          "source": "libggml.so.1.1.1",
+          "install": "libggml.so.1",
+          "bytes": 51040,
+          "sha256": "405441c70127eb7fbf000ee9681a8ef9e4a540f151bed57d1475b8115b6b46d4",
+          "executable": true
+        },
+        {
+          "source": "libggml-base.so.1.1.1",
+          "install": "libggml-base.so.1",
+          "bytes": 951304,
+          "sha256": "a2aecea90402312f8b5e591956aa6bbbebc6c43890e87e6fd52970e9876e018b",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-alderlake.so",
+          "install": "libggml-cpu-alderlake.so",
+          "bytes": 1477088,
+          "sha256": "94b78c44f27dc1378841f3a4deebc60205d9a3e0d7055e07442af7a3c2dfe7bc",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-cannonlake.so",
+          "install": "libggml-cpu-cannonlake.so",
+          "bytes": 1636016,
+          "sha256": "422886d71f730337b226ace6056e9d41ab29d667ed69af35c01c1e47ee2aac15",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-cascadelake.so",
+          "install": "libggml-cpu-cascadelake.so",
+          "bytes": 1652104,
+          "sha256": "bbad782c3661daac7be06e4ffeef86ed5d384cd9d9eca5f1f277cdb1ffdc5810",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-cooperlake.so",
+          "install": "libggml-cpu-cooperlake.so",
+          "bytes": 1648080,
+          "sha256": "f80ff0453cb0dc80a77d383cc19ce0ba557c3886c93a0d41138159f6ed5a50f9",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-haswell.so",
+          "install": "libggml-cpu-haswell.so",
+          "bytes": 1477088,
+          "sha256": "fea77dc6046a9483564676be2f0622c9e58be432a8dc180d371ba3fda030fdec",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-icelake.so",
+          "install": "libggml-cpu-icelake.so",
+          "bytes": 1652104,
+          "sha256": "a714acc5a81fa7f396a6c35fd0fdecdc11e28012a773752299bebff4c4d93fa5",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-ivybridge.so",
+          "install": "libggml-cpu-ivybridge.so",
+          "bytes": 1416808,
+          "sha256": "a3b2e2990d18d9e532a807ececf4ccc9cffa761c623583f091828a474f9c91f7",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-piledriver.so",
+          "install": "libggml-cpu-piledriver.so",
+          "bytes": 1412712,
+          "sha256": "776ed2a11eba03af8708711560b8712aee1ac670f2f1b8952682d696f2da1a14",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-sandybridge.so",
+          "install": "libggml-cpu-sandybridge.so",
+          "bytes": 1386064,
+          "sha256": "ca05e67b6c72d5abcd162d5f79dd5bbe9067cdb1f198f264086ee7d040071f57",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-sapphirerapids.so",
+          "install": "libggml-cpu-sapphirerapids.so",
+          "bytes": 1918504,
+          "sha256": "34e69226c148cd271593979cf8a08485ab7b01b8cd5b5b1baaefec852e1c2749",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-skylakex.so",
+          "install": "libggml-cpu-skylakex.so",
+          "bytes": 1636016,
+          "sha256": "6f842f0163648e85d2ea5bcbe4177a50149e7811b233570e942a88a40f328681",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-sse42.so",
+          "install": "libggml-cpu-sse42.so",
+          "bytes": 993704,
+          "sha256": "7771bb528a94f55f47083bf142eb4a5699bc3f2b581c288e9eaac62d13af55ae",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-x64.so",
+          "install": "libggml-cpu-x64.so",
+          "bytes": 993816,
+          "sha256": "fdfd058929d6719bf21a1e8c111feda5ac4ff5596527e63645d6cd5dc8564599",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu-zen4.so",
+          "install": "libggml-cpu-zen4.so",
+          "bytes": 1648080,
+          "sha256": "02b022155d1c38aeeddca5ffa02b710c7f03b1a15ac886b499970352f781d3c3",
+          "executable": true
+        },
+        {
+          "source": "LICENSE",
+          "install": "LICENSE.llama-cpp",
+          "bytes": 1078,
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+          "executable": false
+        }
+      ]
+    },
+    "macos-arm64": {
+      "platform": "darwin",
+      "machine": "arm64",
+      "asset_name": "llama-b12774-bin-macos-arm64.tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-macos-arm64.tar.gz",
+      "bytes": 16889601,
+      "sha256": "70311c4751ed3221e63f47769327dd088d7400f76dcfb81c66ec843db165814d",
+      "archive_root": "llama-b12774",
+      "archive_policy": {
+        "max_members": 400,
+        "max_regular_bytes": 200000000,
+        "member_count": 62,
+        "total_regular_bytes": 43609750
+      },
+      "members": [
+        {
+          "source": "llama-server",
+          "install": "llama-server",
+          "bytes": 49984,
+          "sha256": "efc5ce8b125ba4aecb4e18381a916fd4ccbac944ec45319403a0c5f7d77605e2",
+          "executable": true
+        },
+        {
+          "source": "libllama-server-impl.dylib",
+          "install": "libllama-server-impl.dylib",
+          "bytes": 9568120,
+          "sha256": "3be286952a5d33b793634d571a41293f303f8022afdfc41395f3fee6bd02de8a",
+          "executable": true
+        },
+        {
+          "source": "libllama-common.1.1.0.dylib",
+          "install": "libllama-common.1.dylib",
+          "bytes": 8404104,
+          "sha256": "091580a56200e76c5db064fdeda6e6009bc487764ebef193f29b2970f8f4a04b",
+          "executable": true
+        },
+        {
+          "source": "libmtmd.1.1.0.dylib",
+          "install": "libmtmd.1.dylib",
+          "bytes": 2225600,
+          "sha256": "b11c89cabc205b64ed7e74199964b7417e4eb2fd6b7441cbb7cb633ccbde1647",
+          "executable": true
+        },
+        {
+          "source": "libllama.1.1.0.dylib",
+          "install": "libllama.1.dylib",
+          "bytes": 4208400,
+          "sha256": "77dc5393ad5dfa54f2c3c22cd7d56805d56c26bf6a5eb2b77bbe5a512f3b8370",
+          "executable": true
+        },
+        {
+          "source": "libggml.1.1.1.dylib",
+          "install": "libggml.1.dylib",
+          "bytes": 60016,
+          "sha256": "fcdd1a7774c6530edafe4e55a9c2ce4cc9be8ba882cd720a5711f41128543010",
+          "executable": true
+        },
+        {
+          "source": "libggml-base.1.1.1.dylib",
+          "install": "libggml-base.1.dylib",
+          "bytes": 789192,
+          "sha256": "51d35f949bc49968a2c4e2c15db1a707e2e9da26932da449dcf5ba59abea7f27",
+          "executable": true
+        },
+        {
+          "source": "libggml-cpu.1.1.1.dylib",
+          "install": "libggml-cpu.1.dylib",
+          "bytes": 976448,
+          "sha256": "6c5f3adf70b6e58654317105eac29bd1b07b56b98ff16278ebcdf0d14e164bc6",
+          "executable": true
+        },
+        {
+          "source": "libggml-blas.1.1.1.dylib",
+          "install": "libggml-blas.1.dylib",
+          "bytes": 58776,
+          "sha256": "e529b3f21092928c4fe4a8565c684264130361294d25b2a7383cb5b7fb9fc5ea",
+          "executable": true
+        },
+        {
+          "source": "libggml-metal.1.1.1.dylib",
+          "install": "libggml-metal.1.dylib",
+          "bytes": 6118248,
+          "sha256": "d4bc1603ac4afaf7851cec68fed6d695a0f7673114aa8761851f83b1cd7ab6a1",
+          "executable": true
+        },
+        {
+          "source": "libggml-rpc.1.1.1.dylib",
+          "install": "libggml-rpc.1.dylib",
+          "bytes": 265136,
+          "sha256": "560f2993a4639575d1198dd3eb8aef84037fe01d6eb10688b3d97f884f72136f",
+          "executable": true
+        },
+        {
+          "source": "LICENSE",
+          "install": "LICENSE.llama-cpp",
+          "bytes": 1078,
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+          "executable": false
+        }
+      ]
+    }
+  },
+  "test_model": {
+    "name": "stories260K.gguf",
+    "url": "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf",
+    "bytes": 1185376,
+    "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
+    "use": "Certification runs only. Not distributed with Mucaro and not a model for real work."
+  }
+}
