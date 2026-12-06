@@ -295,6 +295,14 @@ export const api = {
   source: (id) => request(`/sources/${id}`),
   deleteSource: (id) => request(`/sources/${id}`, { method: "DELETE" }),
   reindexSources: () => request("/sources/reindex", { method: "POST" }),
+  conversationAttachments: (id) => request(`/conversations/${id}/attachments`),
+  uploadAttachment: (id, file) => {
+    const form = new FormData();
+    form.append("upload", file, file.name);
+    return request(`/conversations/${id}/attachments`, { method: "POST", body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
+  },
+  // The stored image of an attachment, fetched with the access token so it can be shown as a thumbnail.
+  attachmentImage: (id, attachmentId) => request(`/conversations/${id}/attachments/${encodeURIComponent(attachmentId)}`, { as: "blob" }),
   ingest: (file) => {
     const form = new FormData();
     form.append("upload", file);

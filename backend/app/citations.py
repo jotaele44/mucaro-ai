@@ -4,6 +4,7 @@ from typing import Any
 
 SNIPPET_LIMIT = 320
 NO_SOURCES_USED = "NO_SOURCES_USED"
+ATTACHMENTS_ONLY = "ATTACHMENTS_ONLY"
 
 
 def score_confidence(cited_chunk_ids: list[str], source_ids: list[str], retrieval_exists: bool) -> float:
@@ -67,7 +68,12 @@ def validate_citations(answer_trace: dict[str, Any]) -> dict[str, Any]:
     flags = list(answer_trace.get("validation_flags", []))
     # A reply given when no local source matched carries no evidence, and says so instead of failing.
     no_sources = answer_trace.get("grounding") == NO_SOURCES_USED and not retrieved
-    if no_sources and not cited:
+    # Files attached to the message are context, not library sources: an answer resting on them alone is
+    # reported as exactly that, neither cited nor an uncited-answer error.
+    attachments_only = bool(answer_trace.get("attachment_ids")) and not cited
+    if attachments_only:
+        flags.append("WARN_ATTACHMENTS_ONLY")
+    elif no_sources and not cited:
         flags.append("WARN_NO_SOURCES_USED")
     elif not cited:
         flags.append("ERROR_UNCITED_ANSWER")
@@ -86,5 +92,5 @@ def validate_citations(answer_trace: dict[str, Any]) -> dict[str, Any]:
         answer_trace["citation_status"] = "CITATION_ERROR"
     else:
         # Never CITATION_OK without a citation: an uncited reply has its own status.
-        answer_trace["citation_status"] = NO_SOURCES_USED if no_sources else "CITATION_OK"
+        answer_trace["citation_status"] = ATTACHMENTS_ONLY if attachments_only else NO_SOURCES_USED if no_sources else "CITATION_OK"
     return answer_trace

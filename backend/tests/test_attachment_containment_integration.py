@@ -1,4 +1,4 @@
-"""Attachment path-containment adversarial tests for the inactive agent file-attachment store."""
+"""Attachment path-containment adversarial tests for the chat attachment store."""
 from __future__ import annotations
 
 import json
