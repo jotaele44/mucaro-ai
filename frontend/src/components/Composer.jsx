@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { dataUrlOf } from "../api.js";
 
 const MODE_LABEL = { plan: "Plan", ask: "Ask first", auto: "Auto (local read-only)" };
 
@@ -68,9 +69,12 @@ function PendingFile({ file, onRemove }) {
   const [preview, setPreview] = useState(null);
   useEffect(() => {
     if (!file.type.startsWith("image/")) return undefined;
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
+    let gone = false;
+    // A data URL, not a blob: URL, because the page's content policy allows images only from itself and data:.
+    dataUrlOf(file).then((url) => !gone && setPreview(url)).catch(() => {});
+    return () => {
+      gone = true;
+    };
   }, [file]);
   return (
     <li className="attachment-chip">

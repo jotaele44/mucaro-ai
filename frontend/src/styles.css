@@ -1684,6 +1684,7 @@ html {
 .attach-button {
   border: 1px solid var(--border);
   font-size: 20px;
-  width: 36px;
+  width: 44px;
+  min-height: 44px;
   padding: 0;
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api } from "../api.js";
+import { api, dataUrlOf } from "../api.js";
 import { STATE_LABEL, TERMINAL_STATES, toolSummaryLabel } from "../feed.js";
 import { answerRecords } from "../files.js";
 import { EditableMessage } from "./MessageActions.jsx";
@@ -141,19 +141,14 @@ function SentAttachment({ conversationId, attachment }) {
   const [preview, setPreview] = useState(null);
   useEffect(() => {
     if (attachment.kind !== "image" || !conversationId) return undefined;
-    let url = null;
     let gone = false;
     api
       .attachmentImage(conversationId, attachment.attachment_id)
-      .then((blob) => {
-        if (gone) return;
-        url = URL.createObjectURL(blob);
-        setPreview(url);
-      })
+      .then(dataUrlOf)
+      .then((url) => !gone && setPreview(url))
       .catch(() => {});
     return () => {
       gone = true;
-      if (url) URL.revokeObjectURL(url);
     };
   }, [conversationId, attachment.attachment_id, attachment.kind]);
   return (
