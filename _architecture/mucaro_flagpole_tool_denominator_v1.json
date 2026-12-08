@@ -112,6 +112,7 @@
     "ocr.analyze_image",
     "product.audit",
     "repo.clone",
+    "skill.run",
     "source_library.status",
     "web.fetch",
     "web.fetch_session",

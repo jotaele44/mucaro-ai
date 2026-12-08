@@ -7,15 +7,13 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "npm run test:next-vectors && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "test:next-vectors": "node --test tests/nextVectorOptions.test.mjs tests/threadActivity.test.mjs tests/resultViews.test.mjs"
+    "test:next-vectors": "node --test tests/nextVectorOptions.test.mjs tests/threadActivity.test.mjs tests/resultViews.test.mjs tests/composerShorthand.test.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "5.1.2",
     "vite": "7.3.7",
-    "react": "19.2.1",
-    "react-dom": "19.3.1"
     "react": "19.3.1",
-    "react-dom": "19.2.1"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {}
 }

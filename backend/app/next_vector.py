@@ -45,6 +45,7 @@ from typing import Any
 
 import jsonschema
 
+from .chat_directives import DirectiveError, find_mentions, parse_directive_line
 from .injection_guard import scan_text
 from .utils import stable_id
 
@@ -122,6 +123,13 @@ def proposal_errors(proposal: Any) -> list[str]:
 def _utf16_len(text: str) -> int:
     """Length as the browser counts it, so a bound checked here holds in nextVectorOptions.js too."""
     return len(text.encode("utf-16-le")) // 2
+
+
+def _is_directive(line: str) -> bool:
+    try:
+        return parse_directive_line(line) is not None
+    except DirectiveError:
+        return True
 
 
 def _reject(reason: str) -> tuple[None, str]:
@@ -236,6 +244,12 @@ def parse_vector_block(block: str) -> tuple[dict[str, Any] | None, str]:
         if line.startswith("/"):
             # work_runs would read this line of a user message as a slash command.
             return _reject("SLASH_COMMAND")
+        if _is_directive(line):
+            # work_runs would read an ALL-CAPS first or last line as a mode/effort directive (RUN AUTO…).
+            return _reject("DIRECTIVE")
+        if find_mentions(line):
+            # work_runs would attach the named plugin's text to the relayed message.
+            return _reject("PLUGIN_MENTION")
         header = _HEADER.match(line)
         if header:
             if len(sections) >= MAX_SECTIONS:

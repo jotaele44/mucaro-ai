@@ -62,6 +62,7 @@ export function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [modes, setModes] = useState(null);
+  const [palette, setPalette] = useState(null);
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...stored("mucaro.options", {}) }));
   const [message, setMessage] = useState("");
   // state: checking | ok | error | locked. `offline` marks a service that answered before and has gone quiet: the UI
@@ -117,6 +118,8 @@ export function App() {
       await api.health();
       const [modePayload] = await Promise.all([api.modes(), loadConversations()]);
       setModes(modePayload);
+      // Composer autocomplete (/commands, /skills, @plugins) is optional; a failure leaves plain typing.
+      api.palette().then(setPalette, () => setPalette(null));
       offline.current = false;
       setHealth((current) => (current.state === "ok" && !current.offline ? current : { state: "ok" }));
     } catch (err) {
@@ -343,6 +346,7 @@ export function App() {
             onOpenTasks={() => setTasksOpen(true)}
             announce={announce}
             modes={modes}
+            palette={palette}
             defaultOptions={options}
             onDefaultModelChange={(model) => setOptions((current) => ({ ...current, ...model }))}
             onOpenMemory={() => setView("memory")}
