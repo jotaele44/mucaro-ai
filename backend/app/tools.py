@@ -689,6 +689,32 @@ def _web_render(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
         raise ToolRuntimeError(exc.status, exc.detail) from exc
 
 
+def _skill_run(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
+    """Run a registered skill (the chat's /skill command), mounting and activating it on first use.
+
+    This runs only after the person approved this exact call, and that approval is what authorizes the
+    skill's declared capabilities. The distribution-channel policy is still enforced by activate_skill.
+    """
+    from .skill_runtime import SKILL_REGISTRY, SkillRuntimeError, activate_skill, execute_skill, list_skill_mounts, mount_skill
+
+    skill_id = arguments.get("skill_id")
+    skill_arguments = arguments.get("arguments", {})
+    if not isinstance(skill_id, str) or skill_id not in SKILL_REGISTRY:
+        raise ToolRuntimeError("ERROR_SKILL_NOT_REGISTERED", str(skill_id))
+    if not isinstance(skill_arguments, dict):
+        raise ToolRuntimeError("ERROR_TOOL_ARGUMENT_INVALID", "Skill arguments must be a JSON object.")
+    skill = SKILL_REGISTRY[skill_id]
+    try:
+        mounts = [item for item in list_skill_mounts(cfg)["mounts"] if item.get("skill_id") == skill_id]
+        if not mounts:
+            mount_skill(skill_id, cfg=cfg, mounted_by="chat")
+        if not mounts or mounts[0].get("state") != "ACTIVE":
+            activate_skill(skill_id, allowed_capabilities=set(skill.capabilities), cfg=cfg, activated_by="chat:approved-tool-call")
+        return execute_skill(skill_id, skill_arguments, cfg=cfg, executed_by="chat")
+    except SkillRuntimeError as exc:
+        raise ToolRuntimeError(exc.status, exc.detail) from exc
+
+
 def _web_search(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
     query = arguments.get("query")
     if not isinstance(query, str) or not query.strip():
@@ -964,6 +990,13 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         network="remote",
         handler=_web_render,
         autopilot_success_statuses=("WEB_RENDER_OK",),
+    ),
+    "skill.run": ToolDefinition(
+        name="skill.run",
+        description="Run one registered skill by id with a JSON object of arguments, mounting and activating it on first use (the chat's /skill command).",
+        mutates_state=True,
+        requires_approval=True,
+        handler=_skill_run,
     ),
     "web.search": ToolDefinition(
         name="web.search",

@@ -148,6 +148,7 @@ from .validation import validate_project_json
 from .work_runs import (
     RunError,
     available_modes,
+    chat_palette,
     conversation_activity,
     edit_queued_run,
     get_run,
@@ -975,6 +976,10 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     @app.get("/work-runs/modes")
     def work_run_modes() -> dict:
         return available_modes()
+
+    @app.get("/work-runs/palette")
+    def work_run_palette(_auth: dict = Depends(require_auth)) -> dict:
+        return chat_palette(cfg)
 
     @app.post("/conversations/{conversation_id}/messages")
     def post_message(conversation_id: str, req: MessageRequest, _auth: dict = Depends(require_auth)) -> dict:

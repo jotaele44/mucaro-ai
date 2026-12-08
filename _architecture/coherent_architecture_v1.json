@@ -215,14 +215,17 @@
       "category": "TOOLS",
       "canonical_surface": "backend/app/tools.py:request_tool_call",
       "implementation_refs": [
-        "backend/app/tools.py"
+        "backend/app/tools.py",
+        "backend/app/skill_runtime.py"
       ],
       "shared_contracts": [
         "PERMISSION",
         "EXECUTION",
         "PROVENANCE"
       ],
-      "tool_registry_bridges": [],
+      "tool_registry_bridges": [
+        "skill.run"
+      ],
       "evidence_refs": [
         "backend/tests/test_tools.py",
         "backend/tests/test_contracts.py"

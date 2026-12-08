@@ -88,7 +88,7 @@ function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, annou
   );
 }
 
-export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenTasks, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory }) {
+export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenTasks, announce, modes, palette, defaultOptions, onDefaultModelChange, onOpenMemory }) {
   const [conversation, setConversation] = useState(null);
   // The model for a chat that has not started yet; it becomes the conversation's model on the first message.
   const [draftModel, setDraftModel] = useState(() => modelOf(defaultOptions));
@@ -450,7 +450,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         {empty && (
           <div className="empty-state">
             <h2>What should Mucaro work on?</h2>
-            <p className="muted">Ask about your sources, or use a command such as <code>/status</code> or <code>/fetch https://…</code>. Actions always ask before they run unless you choose Auto for local read-only tools.</p>
+            <p className="muted">Ask about your sources, or use a command such as <code>/status</code> or <code>/fetch https://…</code>. Type <code>/</code> for commands and skills, <code>@</code> for plugins, and put <code>PLAN</code>, <code>RUN</code>, <code>RUN AUTO</code> or <code>MAX</code> on the first or last line to set this message's mode. Actions always ask before they run unless you choose Auto for local read-only tools.</p>
             {!conversationId && <ModelSetup value={draftModel} onChange={changeModel} announce={announce} />}
             {!conversationId && (
               <details className="repo-details">
@@ -520,6 +520,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
       <Composer
         conversationId={conversationId}
         modes={modes}
+        palette={palette}
         mode={mode}
         onModeChange={setMode}
         onSend={send}

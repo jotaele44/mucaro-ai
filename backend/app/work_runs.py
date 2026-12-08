@@ -40,6 +40,16 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
+from .chat_directives import (
+    DIRECTIVE_ONLY_QUESTIONS,
+    MAX_EFFORT_STEP_MULTIPLIER,
+    apply_directive,
+    directive_vocabulary,
+    extract_directive,
+    find_mentions,
+    plugin_context_block,
+    resolve_skill,
+)
 from .config import Settings, settings
 from .context_usage import ContextUsageError, build_context_usage_status
 from .conversations import append_turns, build_conversation_context, get_conversation, set_conversation_repo
@@ -53,6 +63,8 @@ from .model_routing_policy import ModelRoutingError, plan_model_route
 from .next_vector import STATUS_ABSENT as NEXT_VECTOR_ABSENT
 from .next_vector import STATUS_ECHO as NEXT_VECTOR_ECHO
 from .next_vector import propose_next_vector
+from .plugin_intake import PluginIntakeError, list_plugins, read_plugin_text
+from .skill_runtime import list_skills
 from .response_flow import (
     InteractionError,
     build_response_envelope,
@@ -431,7 +443,16 @@ def _parse_prompt(prompt: str) -> tuple[list[dict[str, Any]], str, list[str]]:
             name, _, rest = stripped.partition(" ")
             spec = COMMANDS.get(name.lower())
             if spec is None:
-                unknown.append(name)
+                skill = resolve_skill(name, list_skills()["skills"])
+                if skill is None:
+                    unknown.append(name)
+                    continue
+                skill_arguments, problem = _skill_arguments(rest.strip())
+                if problem:
+                    unknown.append(f"{name} ({problem})")
+                    continue
+                commands.append({"command": name.lower(), "tool": "skill.run",
+                                 "arguments": {"skill_id": skill["skill_id"], "arguments": skill_arguments}})
                 continue
             arguments: dict[str, Any] = dict(spec.get("extra", {}))
             if spec["arg"]:
@@ -443,6 +464,56 @@ def _parse_prompt(prompt: str) -> tuple[list[dict[str, Any]], str, list[str]]:
         else:
             question_lines.append(line)
     return commands, "\n".join(question_lines).strip(), unknown
+
+
+def _skill_arguments(rest: str) -> tuple[dict[str, Any], str | None]:
+    """``/skill {"key": "value"}`` passes a JSON object; ``/skill some text`` passes {"input": "some text"}."""
+    if not rest:
+        return {}, None
+    if rest.startswith("{"):
+        try:
+            value = json.loads(rest)
+        except json.JSONDecodeError:
+            return {}, "arguments are not valid JSON"
+        if not isinstance(value, dict):
+            return {}, "arguments must be a JSON object"
+        return value, None
+    return {"input": rest}, None
+
+
+def _plugin_contexts(question: str, cfg: Settings) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Resolve @plugin mentions to their staged reference text; unknown or unreadable ones become warnings."""
+    contexts: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    for plugin_id in find_mentions(question):
+        try:
+            contexts.append(read_plugin_text(plugin_id, cfg))
+        except PluginIntakeError as exc:
+            if exc.status == "ERROR_PLUGIN_NOT_FOUND":
+                # "@word.word" that names no plugin is ordinary text; say so once, quietly.
+                warnings.append({"status": "WARN_UNKNOWN_PLUGIN", "category": "INPUT_INVALID", "detail": f"@{plugin_id}"})
+            else:
+                warnings.append({"status": exc.status, "category": classify_error(exc.status), "detail": f"@{plugin_id}"})
+    return contexts, warnings
+
+
+def chat_palette(cfg: Settings = settings) -> dict[str, Any]:
+    """Everything the composer can suggest: directives, /commands, /skills and @plugins."""
+    commands = available_modes()["commands"]
+    skills = [
+        {"command": "/" + skill["skill_id"].rsplit("/", 1)[-1], "skill_id": skill["skill_id"], "description": skill["description"],
+         "runtime": skill["runtime"]}
+        for skill in list_skills()["skills"]
+    ]
+    try:
+        plugins = [
+            {"mention": "@" + row["plugin_id"], "plugin_id": row["plugin_id"], "version": row["version"],
+             "name": row.get("name"), "description": row.get("description"), "integrity": row.get("integrity")}
+            for row in list_plugins(cfg)["plugins"]
+        ]
+    except PluginIntakeError:
+        plugins = []
+    return {"status": "CHAT_PALETTE_OK", "directives": directive_vocabulary(), "commands": commands, "skills": skills, "plugins": plugins}
 
 
 def submit_message(
@@ -796,9 +867,28 @@ def _advance_once(run_id: str, cfg: Settings) -> None:
 
 def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
     run_id = run["run_id"]
+    # An ALL-CAPS first or last line (PLAN, RUN AUTO, PLAN MAX…) chooses this message's mode and effort.
+    directive, prompt, directive_warnings = extract_directive(run["prompt"])
+    if directive is not None:
+        mode, adopted = apply_directive(directive, run["mode"], run.get("options", {}))
+
+        def adopt(current: dict[str, Any]) -> None:
+            current["requested_mode"] = current["mode"]
+            current["mode"] = mode
+            current["options"] = adopted
+            current["directive"] = directive
+
+        _update(run_id, cfg, adopt)
+        run = {**run, "requested_mode": run["mode"], "mode": mode, "options": adopted, "directive": directive}
     options = run.get("options", {})
-    commands, question, unknown = _parse_prompt(run["prompt"])
-    _emit_only(run_id, cfg, "run_started", {"mode": run["mode"], "prompt": run["prompt"]})
+    commands, question, unknown = _parse_prompt(prompt)
+    if directive is not None and not question and not commands:
+        question = DIRECTIVE_ONLY_QUESTIONS[run["mode"]]
+    plugin_contexts, plugin_warnings = _plugin_contexts(question, cfg) if question else ([], [])
+    started = {"mode": run["mode"], "prompt": run["prompt"]}
+    if directive is not None:
+        started["directive"] = directive
+    _emit_only(run_id, cfg, "run_started", started)
     try:
         route = plan_model_route(
             task_type="cited_qa",
@@ -823,14 +913,19 @@ def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
     except (ModelRoutingError, ModelProviderError) as exc:
         route_event = {"status": "MODEL_ROUTE_BLOCKED", "error": getattr(exc, "status", type(exc).__name__)}
     _emit_only(run_id, cfg, "route", route_event)
+    for item in directive_warnings:
+        _emit_only(run_id, cfg, "warning", {**item, "category": "INPUT_INVALID"})
     for name in unknown:
         _emit_only(run_id, cfg, "warning", {"status": "WARN_UNKNOWN_COMMAND", "category": "INPUT_INVALID", "detail": name})
+    for item in plugin_warnings:
+        _emit_only(run_id, cfg, "warning", item)
     steps = [
         {"step": f"{command['command']} -> {command['tool']}", "tool": command["tool"], "arguments": command["arguments"],
          "requires_approval": not (run["mode"] == "auto" and _auto_approvable(command["tool"]))}
         for command in commands
     ]
     if question:
+        steps += [{"step": f"attach @{item['plugin_id']} {item['version']} reference"} for item in plugin_contexts]
         steps += [{"step": "retrieve local sources"}]
         if _agent_enabled(run, question):
             steps += [{"step": "the model may propose actions; each one asks first unless it is local and read-only in Auto"}]
@@ -855,9 +950,18 @@ def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
         call_ids.append(call["tool_call_id"])
         events.append(("tool_call", _call_view(call)))
 
+    block = plugin_context_block(plugin_contexts)
+    if block:
+        question = f"{question}\n\n{block}"
+        current_plugins = [{"plugin_id": item["plugin_id"], "version": item["version"]} for item in plugin_contexts]
+    else:
+        current_plugins = []
+
     def change(current: dict[str, Any]) -> None:
         current["tool_call_ids"] = call_ids
         current["question"] = question
+        if current_plugins:
+            current["plugins"] = current_plugins
         current["phase"] = "tools" if call_ids else ("agent" if _agent_enabled(current, question) else "answer")
 
     _update(run_id, cfg, change, events)
@@ -1104,7 +1208,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     # The repository this chat is bound to; a model can use coding tools on it and on nothing else.
     repo = conversation.get("repo") or None
     executed = [call for call in _run_calls(run, cfg) if call["status"] == "EXECUTED"]
-    step_limit = agent_loop.max_steps(repo)
+    step_limit = agent_loop.max_steps(repo) * (MAX_EFFORT_STEP_MULTIPLIER if options.get("effort") == "max" else 1)
     context = agent_context(
         question,
         top_k=int(options.get("top_k", 5)),
@@ -1329,7 +1433,7 @@ def _next_vector_events(
         return [("next_vector", proposal)]
     if status in {NEXT_VECTOR_ABSENT, NEXT_VECTOR_ECHO}:
         return []
-    blocked = status.endswith(("SLASH_COMMAND", "CONTROL_CHARACTERS"))
+    blocked = status.endswith(("SLASH_COMMAND", "CONTROL_CHARACTERS", "DIRECTIVE", "PLUGIN_MENTION"))
     return [("warning", {"status": "WARN_NEXT_VECTOR_NOT_OFFERED", "category": "BLOCKED_ACTION" if blocked else "INPUT_INVALID", "detail": status})]
 
 

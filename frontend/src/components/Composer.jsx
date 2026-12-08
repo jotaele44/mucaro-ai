@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { activeToken, applySuggestion, directiveLabel, draftDirective, suggestionsFor } from "../composerShorthand.js";
 
 const MODE_LABEL = { plan: "Plan", ask: "Ask first", auto: "Auto (local read-only)" };
 
@@ -53,7 +54,7 @@ function QueuedItem({ run, onCancel, onEdit }) {
   );
 }
 
-export function Composer({ conversationId, modes, mode, onModeChange, onSend, onStop, activeRun, queued, onCancelQueued, onEditQueued, disabled }) {
+export function Composer({ conversationId, modes, palette, mode, onModeChange, onSend, onStop, activeRun, queued, onCancelQueued, onEditQueued, disabled }) {
   const storageKey = `mucaro.draft.${conversationId || "new"}`;
   const [text, setText] = useState(() => {
     try {
@@ -64,7 +65,27 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
   });
   const [menuOpen, setMenuOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [caret, setCaret] = useState(null);
+  const [highlight, setHighlight] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState(null);
   const area = useRef(null);
+  const token = caret === null ? null : activeToken(text, caret);
+  const suggestions = useMemo(() => (token && dismissedAt !== token.start ? suggestionsFor(palette, token) : []), [palette, token?.trigger, token?.query, token?.start, dismissedAt]);
+  const directive = draftDirective(text);
+
+  useEffect(() => setHighlight(0), [token?.trigger, token?.query]);
+
+  function choose(suggestion) {
+    const next = applySuggestion(text, token, suggestion);
+    setText(next.text);
+    setCaret(next.caret);
+    requestAnimationFrame(() => {
+      const node = area.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(next.caret, next.caret);
+    });
+  }
 
   useEffect(() => {
     try {
@@ -104,6 +125,24 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
   }
 
   function onKeyDown(event) {
+    if (suggestions.length && !event.nativeEvent.isComposing) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setHighlight((current) => (current + step + suggestions.length) % suggestions.length);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey)) {
+        event.preventDefault();
+        choose(suggestions[Math.min(highlight, suggestions.length - 1)]);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissedAt(token.start);
+        return;
+      }
+    }
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey) {
       event.preventDefault();
@@ -135,12 +174,49 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
           ref={area}
           rows={1}
           value={text}
-          placeholder={activeRun ? "Message will be queued until the current turn finishes" : touch ? "Ask a question or type a /command…" : "Ask a question, or type /status, /fetch <url>…"}
+          placeholder={activeRun ? "Message will be queued until the current turn finishes" : touch ? "Ask, /skill, @plugin or PLAN / RUN AUTO…" : "Ask a question · / for commands and skills · @ for plugins · PLAN, RUN AUTO, MAX on their own line"}
           enterKeyHint={touch ? "enter" : "send"}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            setCaret(event.target.selectionStart);
+          }}
+          onSelect={(event) => setCaret(event.target.selectionStart)}
+          onBlur={() => setCaret(null)}
           onKeyDown={onKeyDown}
           disabled={disabled}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={suggestions.length > 0}
+          aria-controls="composer-suggestions"
+          aria-activedescendant={suggestions.length ? `composer-suggestion-${highlight}` : undefined}
         />
+        {suggestions.length > 0 && (
+          <ul id="composer-suggestions" className="composer-suggestions" role="listbox" aria-label={token.trigger === "@" ? "Plugins" : "Commands and skills"}>
+            {suggestions.map((row, index) => (
+              <li
+                key={`${row.kind}:${row.value}`}
+                id={`composer-suggestion-${index}`}
+                role="option"
+                aria-selected={index === highlight}
+                className={index === highlight ? "active" : undefined}
+                onMouseDown={(event) => {
+                  event.preventDefault(); // keep the caret in the textarea
+                  choose(row);
+                }}
+                onMouseEnter={() => setHighlight(index)}
+              >
+                <code>{row.value}</code>
+                <span className="suggestion-kind">{row.kind}</span>
+                {row.detail && <span className="muted small block">{row.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {directive && (
+          <p className={directive.error ? "directive-chip error-text small" : "directive-chip small"} role="status">
+            {directiveLabel(directive, mode)}
+          </p>
+        )}
         <div className="composer-controls">
           <div className="mode-picker">
             <button type="button" className="mode-chip" aria-haspopup="listbox" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
