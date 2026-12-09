@@ -31,7 +31,7 @@ def main() -> int:
     parser.add_argument("--alias", required=True)
     parser.add_argument("--ctx-size", type=int, default=0)
     parser.add_argument("--embeddings", action="store_true")
-    parser.add_argument("--no-webui", action="store_true")
+    parser.add_argument("--no-ui", action="store_true")
     args = parser.parse_args()
 
     keys = [line.strip() for line in Path(args.api_key_file).read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]

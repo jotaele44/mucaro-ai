@@ -178,7 +178,7 @@ def test_cited_answer_and_the_way_the_engine_was_started(cfg: Settings, record: 
     assert option(argv, "--host") == "127.0.0.1"
     assert option(argv, "--alias") == "tiny:latest"
     assert option(argv, "--ctx-size") == "4096"  # the model's own limit is below the 8192 ceiling
-    assert "--no-webui" in argv and "--embeddings" not in argv
+    assert "--no-ui" in argv and "--embeddings" not in argv
     assert start["model_exists"] is True
     assert Path(option(argv, "--model")).parent.name == "blobs"
     assert start["key_file_mode"] == "0o600"

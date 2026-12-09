@@ -13,7 +13,7 @@ This module starts, health-checks and stops processes and keeps a small registry
 start can clean up after a crash. It decides nothing about which model runs when: that is ``model_scheduler``.
 
 Arguments used, as documented for ``llama-server``: ``--model``, ``--host``, ``--port``, ``--api-key-file``,
-``--alias``, ``--ctx-size``, ``--embeddings``, ``--no-webui``; readiness is ``GET /health`` (503 while the model
+``--alias``, ``--ctx-size``, ``--embeddings``, ``--no-ui``; readiness is ``GET /health`` (503 while the model
 loads, 200 when it is ready).
 """
 from __future__ import annotations
@@ -158,7 +158,7 @@ def build_command(
         "--port", str(port),
         "--api-key-file", str(key_file),
         "--alias", alias,
-        "--no-webui",
+        "--no-ui",
     ]
     if context_tokens:
         command += ["--ctx-size", str(int(context_tokens))]

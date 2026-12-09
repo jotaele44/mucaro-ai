@@ -1425,9 +1425,11 @@ runtime state and should not be committed.
 Mucaro can run a model itself, without Ollama, LM Studio or another model server. Two parts do this: a model
 store that holds model files, and an engine that runs one of them.
 
-Status: the store and the engine are implemented and tested, but the engine has only been tested against a
-scripted stand-in for `llama-server`. No real model has been loaded yet, packaged releases do not include the
-engine executable, and models cannot be downloaded yet (import a file you already have).
+Status: the store and the engine are implemented. `scripts/certify_model_engine.py` runs the real, pinned
+`llama-server` with a real model file on Linux x86-64 (CPU): it loads, answers, streams, refuses requests without
+its key, restarts after being killed and unloads. That model is a 260-thousand-parameter test model, so answer
+quality is not assessed. Not yet verified: Apple Silicon and Metal, and the engine inside the packaged macOS app.
+Models cannot be downloaded yet (import a file you already have).
 
 ### Model store
 
