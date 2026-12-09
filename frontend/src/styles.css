@@ -1688,3 +1688,27 @@ html {
   min-height: 44px;
   padding: 0;
 }
+
+/* Voice input button: same footprint as the attach button; red while the microphone is on. */
+.voice-button {
+  border: 1px solid var(--border);
+  font-size: 18px;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.voice-button.recording {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.voice-status {
+  white-space: nowrap;
+}
+
+.voice-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

@@ -7,7 +7,8 @@ import re
 import sqlite3
 from pathlib import Path, PurePath
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -110,6 +111,7 @@ from .model_settings import ModelSettingsError, public_model_settings, save_mode
 from .model_engine import EngineError, engine_status, reap_registered
 from .model_scheduler import SCHEDULER as ENGINE_SCHEDULER
 from .model_store import ModelStoreError, copy_model, import_model, list_models, remove_model, show_model
+from .transcription import MAX_AUDIO_BYTES, TranscriptionError, speech_status, transcribe
 from .multimodal import MULTIMODAL_SUFFIXES
 from .offline import build_offline_manifest
 from .memory import (
@@ -970,6 +972,24 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         except ModelSettingsError as exc:
             raise api_error(exc.status, exc.detail) from exc
         return {"status": "MODEL_SETTINGS_SAVED", "settings": saved, "providers": list_model_providers(cfg)}
+
+    @app.get("/speech")
+    def speech() -> dict:
+        return {"status": "SPEECH_STATUS_OK", **speech_status(cfg)}
+
+    @app.post("/transcribe")
+    async def transcribe_audio(
+        audio: UploadFile = File(...),
+        language: str | None = Form(default=None),
+        _auth: dict = Depends(require_auth),
+    ) -> dict:
+        data = await read_limited_upload(audio, MAX_AUDIO_BYTES)
+        try:
+            # The request to the speech server blocks, so it runs off the event loop.
+            result = await run_in_threadpool(transcribe, data, audio.content_type, language=language, cfg=cfg)
+        except TranscriptionError as exc:
+            raise api_error(exc.status, exc.detail, status_code=exc.http_status) from exc
+        return {"status": "TRANSCRIBED", **result}
 
     @app.post("/models/probe")
     def probe_models(req: ModelProbeRequest, _auth: dict = Depends(require_auth)) -> dict:
