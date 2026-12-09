@@ -174,7 +174,11 @@ def build_offline_manifest(*, system_offline: bool = False, cfg: Settings = sett
     for provider in list_model_providers(cfg):
         remote = provider.get("locality") == "remote"
         local_server = provider["name"] == "openai_compatible_local"
-        if local_server:
+        if provider["name"] == "builtin_engine":
+            dependency, dependency_kind = "built-in model engine and a model in the model store", "local_service"
+            present = provider["status"] == "MODEL_PROVIDER_READY"
+            actions = (OPTIONAL_LOCAL_ENGINE,)
+        elif local_server:
             dependency, dependency_kind = "local model server", "local_service"
             present = provider["status"] == "MODEL_PROVIDER_READY"
             actions = (OPTIONAL_LOCAL_ENGINE,)

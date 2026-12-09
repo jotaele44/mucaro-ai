@@ -2,7 +2,8 @@
 
 This module intentionally does not create a third denominator. It composes:
 - the frozen 100-row MUCARO_V1 capability denominator; and
-- the 139-row release-engineering denominator (138 applicable + 1 justified N/A).
+- the release-engineering denominator: 145 rows (144 applicable + 1 justified N/A)
+  after denominator migration M-001; see RELEASE_DENOMINATOR_MIGRATIONS.
 
 Only PASS receives certification credit. Historical weighted/partial scores remain
 available through denominator_audit but cannot satisfy this terminal gate.
@@ -18,9 +19,28 @@ from .release_scope import STATUS_CERTIFIED, compute_release_status
 
 
 CAPABILITY_DENOMINATOR_TOTAL = 100
-RELEASE_DENOMINATOR_TOTAL = 139
+RELEASE_DENOMINATOR_BASELINE_TOTAL = 139
+
+# Explicit, versioned migrations of the release denominator, as the score
+# contract requires (docs/release/MUCARO_100_SCORE_CONTRACT_V1.md). Rows are
+# only ever added through adopted scope deltas; none may be removed.
+RELEASE_DENOMINATOR_MIGRATIONS: tuple[dict[str, Any], ...] = (
+    {
+        "migration_id": "M-001",
+        "adopted_utc": "2026-12-02",
+        "from_total": 139,
+        "to_total": 145,
+        "added": ("SD-014", "SD-015", "SD-016", "SD-017", "SD-018", "SD-019"),
+        "removed": (),
+        "authority": "_architecture/release/scope_delta_ledger_v1.json adoption_authority of each added row",
+    },
+)
+
+RELEASE_DENOMINATOR_TOTAL = RELEASE_DENOMINATOR_BASELINE_TOTAL + sum(
+    len(migration["added"]) - len(migration["removed"]) for migration in RELEASE_DENOMINATOR_MIGRATIONS
+)
 RELEASE_NOT_APPLICABLE_TOTAL = 1
-RELEASE_APPLICABLE_TOTAL = 138
+RELEASE_APPLICABLE_TOTAL = RELEASE_DENOMINATOR_TOTAL - RELEASE_NOT_APPLICABLE_TOTAL
 
 STATUS_MUCARO_100_CERTIFIED = "MUCARO_100_CERTIFIED"
 STATUS_MUCARO_100_PROVISIONAL = "MUCARO_100_PROVISIONAL"
@@ -81,7 +101,7 @@ def compute_mucaro_100(project_root: Path) -> dict[str, Any]:
         "capability_denominator_exact": capability_integrity,
         "capability_100_of_100_pass": capability_terminal,
         "release_denominator_exact": release_integrity,
-        "release_138_of_138_applicable_pass": release_terminal,
+        "release_all_applicable_pass": release_terminal,
         "release_terminal_rule_certified": release.get("status") == STATUS_CERTIFIED,
     }
     certified = all(conditions.values())

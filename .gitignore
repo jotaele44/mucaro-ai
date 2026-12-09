@@ -34,3 +34,6 @@ qa/rendered/node_modules/
 
 # Private runtimes and state created by the double-click setup (Mucaro AI.command / Mucaro AI.cmd)
 .mucaro-runtime/
+
+# Engine binaries installed by `mucaro engine fetch-binary`; pinned in packaging/engine/, never committed
+/runtime/

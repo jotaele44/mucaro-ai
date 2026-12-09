@@ -164,6 +164,10 @@ class LocalService:
     def stop(self, timeout: float = 10.0) -> None:
         self.server.should_exit = True
         self.thread.join(timeout)
+        # Model engine processes belong to this service; none may outlive it.
+        from .model_scheduler import shutdown_all
+
+        shutdown_all()
         with contextlib.suppress(OSError):
             self.socket.close()
 

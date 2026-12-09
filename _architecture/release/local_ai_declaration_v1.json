@@ -20,6 +20,16 @@
       "network_boundary": "loopback addresses only; non-loopback URLs are refused before any request; environment proxies are bypassed"
     },
     {
+      "provider": "builtin_engine",
+      "locality": "local",
+      "kind": "llama.cpp server process (llama-server) that Mucaro starts and stops itself, one per loaded model, serving a model from Mucaro's model store",
+      "tested_protocol": "GET /health, POST /v1/chat/completions (stream, non-stream and tool definitions) with a per-process Authorization: Bearer key; exercised against a scripted stand-in for llama-server, not against llama.cpp itself",
+      "configuration": ["MUCARO_AI_ENGINE_MODEL", "MUCARO_AI_ENGINE_CONTEXT", "MUCARO_AI_ENGINE_KEEP_ALIVE", "MUCARO_AI_ENGINE_MAX_LOADED", "MUCARO_AI_ENGINE_MEMORY_FRACTION", "MUCARO_AI_ENGINE_MEMORY_BYTES", "MUCARO_AI_ENGINE_START_TIMEOUT", "MUCARO_AI_ENGINE_TIMEOUT", "MUCARO_AI_MODELS_DIR", "in-app model setup (model choice per chat)"],
+      "model_selection": "a model in the model store that is complete and can generate text; a named model must be in the store; when none is named, the first one is used and reported as ENGINE_MODEL_AUTO_SELECTED",
+      "scheduling": "one loaded model by default; an idle model stays loaded for the keep-alive period (300 seconds by default) and is unloaded first when room is needed; a model in use is never unloaded; a model whose weights exceed the memory budget (75% of physical memory by default) is refused; a process that dies is started again once per request",
+      "network_boundary": "the engine listens on 127.0.0.1 only, on a port Mucaro picks; every request needs a random key generated for that process and passed in a 0600 file; LLAMA_* environment variables are not passed to the process; environment proxies are bypassed; the Mac App Store edition never starts it"
+    },
+    {
       "provider": "openai_compatible_remote",
       "locality": "remote",
       "kind": "OpenAI-compatible chat-completions API on another machine (LAN or hosted)",
@@ -41,11 +51,12 @@
     "architecture": "Apple Silicon (arm64)",
     "minimum_memory_gb": 16,
     "minimum_free_storage_gb": 10,
-    "notes": "Model weights are not bundled. Storage for weights depends on the model the user installs in their local server (for example about 5 GB for an 8B model at 4-bit quantization)."
+    "notes": "Model weights are not bundled. Storage for weights depends on the model the user installs in their local server or imports into the model store (for example about 5 GB for an 8B model at 4-bit quantization)."
   },
-  "offline_capabilities": "See `mucaro offline manifest` / GET /offline-manifest: ingestion, retrieval, cited answers (mock or local model), GIS, memory and exports work offline; web tools and the remote model require a network.",
+  "offline_capabilities": "See `mucaro offline manifest` / GET /offline-manifest: ingestion, retrieval, cited answers (mock, local model server or built-in engine), GIS, memory and exports work offline; web tools and the remote model require a network.",
   "known_limitations": [
-    "Mucaro does not ship or download model weights; a local model server must be installed and running for openai_compatible_local.",
+    "Mucaro does not ship or download model weights. openai_compatible_local needs a local model server installed and running; builtin_engine needs a GGUF file imported into the model store (`mucaro engine import`).",
+    "The built-in engine needs a llama-server executable in Mucaro's runtime/bin directory (or, in a source checkout only, on PATH); packaged releases do not include one yet. It has been tested only against a scripted stand-in on Linux: no real model has been loaded, and GPU use, load time and memory use are unmeasured. The memory check compares the size of the weights plus a fixed allowance with a share of physical memory and does not see what else is using memory. If Mucaro is killed, its engine processes keep running until Mucaro next starts or `mucaro engine stop` is run.",
     "No claim of universal local-model compatibility: only the OpenAI-compatible chat-completions protocol subset above is exercised by tests.",
     "Answer quality and citation compliance depend on the selected local model; uncited answers are flagged ERROR_UNCITED_ANSWER rather than accepted.",
     "In chat, a message that matches no local source is answered by the selected model without evidence and marked NO_SOURCES_USED / WARN_NO_SOURCES_USED; it is never reported as CITATION_OK. The ask API and CLI stay strict and return ERROR_NO_RETRIEVAL_CONTEXT.",
@@ -55,6 +66,7 @@
   ],
   "evidence": [
     "backend/tests/test_local_model.py",
+    "backend/tests/test_model_engine.py",
     "backend/tests/test_model_routing_policy.py"
   ]
 }
