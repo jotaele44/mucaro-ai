@@ -23,5 +23,7 @@ test("a newly finished run is announced with how it ended", () => {
 test("a chat the page has not listed yet (a scheduled run) is still announced", () => {
   const notes = notificationsFor([], { s: { state: "IDLE", last_finished_run_id: "r9", last_finished_state: "COMPLETED" } });
   assert.equal(notes[0].body, "A chat finished.");
+  const named = notificationsFor([], { s: { state: "AWAITING_APPROVAL" } }, { s: "Scheduled: Morning check" });
+  assert.equal(named[0].body, "Scheduled: Morning check needs your approval.");
   assert.deepEqual(notificationsFor([], null), []);
 });
