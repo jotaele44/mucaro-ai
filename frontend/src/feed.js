@@ -18,7 +18,9 @@ export const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED", "INT
 export function deriveRun(run, events) {
   const view = {
     runId: run.run_id,
+    conversationId: run.conversation_id,
     prompt: run.prompt,
+    attachments: run.attachments || [],
     mode: run.mode,
     state: run.state,
     version: run.version,

@@ -295,6 +295,14 @@ export const api = {
   source: (id) => request(`/sources/${id}`),
   deleteSource: (id) => request(`/sources/${id}`, { method: "DELETE" }),
   reindexSources: () => request("/sources/reindex", { method: "POST" }),
+  conversationAttachments: (id) => request(`/conversations/${id}/attachments`),
+  uploadAttachment: (id, file) => {
+    const form = new FormData();
+    form.append("upload", file, file.name);
+    return request(`/conversations/${id}/attachments`, { method: "POST", body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
+  },
+  // The stored image of an attachment, fetched with the access token so it can be shown as a thumbnail.
+  attachmentImage: (id, attachmentId) => request(`/conversations/${id}/attachments/${encodeURIComponent(attachmentId)}`, { as: "blob" }),
   ingest: (file) => {
     const form = new FormData();
     form.append("upload", file);
@@ -315,3 +323,13 @@ export const api = {
   // One of the files saved with an answer: kind is "markdown", "json" or "csv".
   exportFile: (runId, kind) => request(`/exports/${encodeURIComponent(runId)}/files/${encodeURIComponent(kind)}`, { as: "blob" }),
 };
+
+/** Read a file or blob as a data: URL (the page's content policy does not allow blob: images). */
+export function dataUrlOf(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}

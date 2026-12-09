@@ -25,6 +25,7 @@ class ConversationModelConfig(BaseModel):
     model_name: str | None = Field(default=None, max_length=200)
     allow_live: bool = False
     agent: bool = False
+    vision: bool = False
 
 
 class ConversationCreateRequest(BaseModel):
@@ -182,6 +183,8 @@ class RunOptions(BaseModel):
     system_offline: bool = False
     # Let the chat's model propose tool calls; every proposal still goes through the approval gate.
     agent: bool = False
+    # The chat's model can read images. Without it an attached image is not sent to the model.
+    vision: bool = False
 
 
 class MessageRequest(BaseModel):
@@ -191,6 +194,8 @@ class MessageRequest(BaseModel):
     interrupt: bool = False
     dismiss_pending_question: bool = False
     options: RunOptions = Field(default_factory=RunOptions)
+    # Files already uploaded to this conversation that this message carries.
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 class MessageEditRequest(BaseModel):

@@ -348,6 +348,7 @@ def build_messages(
     transcript: list[dict[str, Any]],
     budget_exhausted: bool = False,
     repo: dict[str, Any] | None = None,
+    attachments: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     sources = "\n\n".join(
         f"<source chunk_id=\"{chunk['chunk_id']}\" source_id=\"{chunk['source_id']}\">\n{neutralize_fence(str(chunk.get('text', '')))}\n</source>"
@@ -359,7 +360,10 @@ def build_messages(
         f"Sources:\n{sources or 'none matched this message'}\n\nMessage: {question}"
     )
     system = AGENT_SYSTEM_PROMPT + (CODING_PROMPT if repo else "")
-    messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    first: dict[str, Any] = {"role": "user", "content": user}
+    if attachments and (attachments.get("blocks") or attachments.get("earlier")):
+        first["attachments"] = attachments  # rendered per provider by model_router
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system}, first]
     messages.extend(_bounded(transcript))
     if budget_exhausted:
         messages.append({"role": "user", "content": BUDGET_NOTE})

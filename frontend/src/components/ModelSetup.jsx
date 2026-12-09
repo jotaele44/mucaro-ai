@@ -92,6 +92,7 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
       model_name: null,
       allow_live: next?.locality === "remote" ? Boolean(value.allow_live) && name === provider : false,
       agent: canUseTools(name),
+      vision: false, // whether a model reads images belongs to that model, so it is asked again
     });
     setError(null);
   }
@@ -216,6 +217,13 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
         </label>
       )}
 
+      {providers && provider !== "mock" && (
+        <label className="switch">
+          <input type="checkbox" checked={Boolean(value.vision)} onChange={(event) => onChange({ ...value, vision: event.target.checked })} />
+          <span>This model can read images. Leave it off for a text-only model: attached images are then not sent.</span>
+        </label>
+      )}
+
       {state && (
         <p className="model-state small" role="status">
           <span className={`status-chip ${state.ok ? "status-completed" : "status-failed"}`}>{state.ok ? "Ready" : "Not ready"}</span>{" "}
@@ -238,6 +246,7 @@ export const modelOf = (options) => {
     model_name: options?.model_name || null,
     allow_live: Boolean(options?.allow_live),
     agent: canUseTools(provider) && options?.agent !== false,
+    vision: provider !== "mock" && Boolean(options?.vision),
   };
 };
 

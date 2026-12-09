@@ -200,6 +200,18 @@ def test_streamed_answer_arrives_in_pieces(cfg: Settings) -> None:
     assert result["model_usage"]["input_tokens"]["value"] == 11
 
 
+def test_a_file_attached_to_the_message_reaches_the_engine(cfg: Settings, record: Path) -> None:
+    attachments = {"blocks": [{"kind": "text", "name": "notes.txt", "text": "the owl flies at dusk"}], "earlier": []}
+
+    result = generate_answer("What do my notes say?", CHUNK, model_provider=PROVIDER, model_name="tiny", cfg=cfg, attachments=attachments)
+
+    assert result["model_provider"] == PROVIDER
+    (seen,) = requests_seen(record)
+    user = seen["payload"]["messages"][-1]
+    assert user["role"] == "user"
+    assert "the owl flies at dusk" in user["content"] and 'name="notes.txt"' in user["content"]
+
+
 def test_tool_turn_goes_through_the_engine(cfg: Settings) -> None:
     tools = [{"name": "web.search", "description": "Search the web.", "parameters": {"type": "object", "properties": {}}}]
     turn = generate_turn([{"role": "user", "content": "find it"}], tools, model_provider=PROVIDER, model_name="tiny", cfg=cfg)
