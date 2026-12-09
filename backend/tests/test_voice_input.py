@@ -247,3 +247,24 @@ def test_public_settings_never_carry_any_key(cfg, whisper):
     save_model_settings({"remote": {"api_key": "sk-remote"}, "speech": {"base_url": whisper, "api_key": SPEECH_KEY}}, cfg)
     text = json.dumps(public_model_settings(cfg))
     assert "sk-remote" not in text and SPEECH_KEY not in text
+
+
+
+def test_transcription_goes_through_the_permission_engine(cfg, whisper, monkeypatch):
+    """The speech call is a model invocation: a permission-engine denial stops it before any byte leaves."""
+    from backend.app.permission_engine import DENY, PermissionDecision, PermissionEngineError
+
+    save_model_settings({"speech": {"base_url": whisper}}, cfg)
+    seen = []
+
+    def deny(request, *, cfg):
+        seen.append((request.capability, request.subject, request.target, request.origin))
+        raise PermissionEngineError(PermissionDecision(DENY, request.capability, request.subject, request.target, request.origin, ("blocked for the test",)))
+
+    monkeypatch.setattr(transcription, "require_permission", deny)
+    with pytest.raises(TranscriptionError) as caught:
+        transcribe(WEBM, "audio/webm", cfg=cfg)
+    assert _Whisper.received == []
+    assert caught.value.status == "ERROR_PERMISSION_DENIED"
+    assert caught.value.http_status == 403
+    assert seen == [("model.invoke", "transcription.transcribe", "speech:local", "operator")]

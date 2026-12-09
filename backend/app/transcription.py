@@ -20,6 +20,7 @@ from typing import Any
 
 from .config import Settings, settings
 from .model_settings import speech_settings
+from .permission_engine import PermissionEngineError, PermissionRequest, require as require_permission
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # the OpenAI transcription limit; local servers accept at least this
 MAX_RESPONSE_BYTES = 1_000_000
@@ -132,6 +133,20 @@ def transcribe(data: bytes, content_type: str | None, *, language: str | None = 
         )
     if status["reason"] == "LIVE_MODE_DISABLED":
         raise TranscriptionError("ERROR_LIVE_MODE_DISABLED", "Set MUCARO_AI_LIVE_MODE=1 to send recordings to a server on the network.", 403)
+
+    # A speech server is a model: the call goes through the same permission check as every model invocation.
+    try:
+        require_permission(
+            PermissionRequest(
+                capability="model.invoke",
+                subject="transcription.transcribe",
+                target=f"speech:{speech['locality']}",
+                origin="operator",
+            ),
+            cfg=cfg,
+        )
+    except PermissionEngineError as exc:
+        raise TranscriptionError(exc.status, exc.detail, 403) from exc
 
     fields = {"model": speech["model"], "response_format": "json"}
     if lang:
