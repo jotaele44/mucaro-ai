@@ -25,6 +25,7 @@ class ConversationModelConfig(BaseModel):
     model_name: str | None = Field(default=None, max_length=200)
     allow_live: bool = False
     agent: bool = False
+    vision: bool = False
 
 
 class ConversationCreateRequest(BaseModel):
@@ -49,14 +50,40 @@ class ModelServerSettings(BaseModel):
     api_key: str | None = Field(default=None, max_length=2000)
 
 
+class SpeechServerSettings(ModelServerSettings):
+    # Sending recordings to a server that is not on this computer needs this explicit yes.
+    allow_remote: bool | None = None
+
+
 class ModelSettingsRequest(BaseModel):
     local: ModelServerSettings | None = None
     remote: ModelServerSettings | None = None
+    speech: SpeechServerSettings | None = None
 
 
 class ModelProbeRequest(BaseModel):
     base_url: str = Field(min_length=1, max_length=500)
     api_key: str | None = Field(default=None, max_length=2000)
+
+
+class ModelImportRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str | None = Field(default=None, max_length=250)
+    replace: bool = False
+    capabilities: list[str] | None = Field(default=None, max_length=8)
+
+
+class ModelCopyRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=250)
+    destination: str = Field(min_length=1, max_length=250)
+
+
+class EngineLoadRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=250)
+
+
+class EngineUnloadRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=250)
 
 
 class ConversationUpdateRequest(BaseModel):
@@ -162,6 +189,8 @@ class RunOptions(BaseModel):
     system_offline: bool = False
     # Let the chat's model propose tool calls; every proposal still goes through the approval gate.
     agent: bool = False
+    # The chat's model can read images. Without it an attached image is not sent to the model.
+    vision: bool = False
 
 
 class MessageRequest(BaseModel):
@@ -171,6 +200,8 @@ class MessageRequest(BaseModel):
     interrupt: bool = False
     dismiss_pending_question: bool = False
     options: RunOptions = Field(default_factory=RunOptions)
+    # Files already uploaded to this conversation that this message carries.
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 class MessageEditRequest(BaseModel):

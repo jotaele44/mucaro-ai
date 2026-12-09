@@ -8,11 +8,14 @@ import jsonschema
 
 from .context_state import build_context_state, build_model_context
 from .model_router import (
+    ENGINE_PROVIDER,
     LOCAL_PROVIDER,
     ModelProviderError,
     get_model_provider_spec,
     local_model_settings,
 )
+from .model_scheduler import context_tokens_for
+from .model_store import ModelStoreError, load_manifest
 from .utils import utc_now
 
 SCHEMA_VERSION = "mucaro-context-usage/1.0"
@@ -104,7 +107,23 @@ def _context_limit(
         spec = get_model_provider_spec(model_provider)
     except ModelProviderError as exc:
         raise ContextUsageError(exc.status, exc.detail) from exc
-    if spec.name == LOCAL_PROVIDER:
+    if spec.name == ENGINE_PROVIDER:
+        # The engine is started with the configured ceiling or the model's own limit, whichever is smaller,
+        # so the limit is only known once the model is.
+        try:
+            manifest = load_manifest(model_name) if model_name else None
+        except ModelStoreError:
+            manifest = None
+        if manifest is None:
+            return (
+                _unknown("tokens", "engine_model_unresolved"),
+                spec.locality,
+                spec.supports_streaming,
+                ["WARN_CONTEXT_LIMIT_MODEL_OVERRIDE_UNBOUND"],
+            )
+        value = context_tokens_for(manifest)
+        source = "model_scheduler.context_tokens_for"
+    elif spec.name == LOCAL_PROVIDER:
         local_cfg = local_model_settings()
         configured_model = str(local_cfg["model"])
         if model_name and model_name != configured_model:

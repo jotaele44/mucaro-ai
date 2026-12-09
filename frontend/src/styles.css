@@ -1863,3 +1863,88 @@ html {
   flex-wrap: wrap;
   margin: 6px 0;
 }
+
+/* Files attached to a message. */
+.attachment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attachment-list.sent {
+  margin-top: 8px;
+}
+
+.attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.attachment-thumb,
+.attachment-kind {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.attachment-kind {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.attach-button {
+  border: 1px solid var(--border);
+  font-size: 20px;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+/* Voice input button: same footprint as the attach button; red while the microphone is on. */
+.voice-button {
+  border: 1px solid var(--border);
+  font-size: 18px;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.voice-button.recording {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.voice-status {
+  white-space: nowrap;
+}
+
+.voice-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

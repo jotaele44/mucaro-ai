@@ -4,6 +4,7 @@ import threading
 from typing import Any
 
 from .agent_store import delete_agent_conversation
+from .attachments import AttachmentError, delete_conversation_attachments
 from .config import Settings, settings
 from .context_state import build_context_state, build_model_context
 from .db import delete_payload, init_db, list_payloads, upsert_payload
@@ -56,6 +57,7 @@ def _model_choice(model: dict[str, Any]) -> dict[str, Any]:
         "model_name": (str(model.get("model_name") or "").strip() or None),
         "allow_live": bool(model.get("allow_live")),
         "agent": bool(model.get("agent")),
+        "vision": bool(model.get("vision")),
     }
 
 
@@ -136,6 +138,11 @@ def delete_conversation(conversation_id: str, cfg: Settings = settings) -> dict[
     if removed:
         # Stored agent message history (inactive storage foundation) never outlives its conversation.
         delete_agent_conversation(conversation_id, cfg)
+        # Files attached in the conversation go with it.
+        try:
+            delete_conversation_attachments(conversation_id, cfg)
+        except AttachmentError:
+            pass
     return {
         "status": "CONVERSATION_DELETE_OK" if removed else "ERROR_CONVERSATION_NOT_FOUND",
         "conversation_id": conversation_id,

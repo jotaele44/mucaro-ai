@@ -1,10 +1,18 @@
-import React, { useState } from "react";
-import { api } from "../api.js";
+import React, { useEffect, useState } from "react";
+import { api, dataUrlOf } from "../api.js";
 import { STATE_LABEL, TERMINAL_STATES, toolSummaryLabel } from "../feed.js";
 import { answerRecords } from "../files.js";
 import { EditableMessage } from "./MessageActions.jsx";
 import { Sheet } from "./Sheet.jsx";
 import { DiffView, Json, ToolResult } from "./results/ToolResult.jsx";
+
+// Plain-language notices for the attachment flags an answer can carry.
+const ATTACHMENT_NOTICES = {
+  WARN_ATTACHMENTS_ONLY: "Based on the attached files, not on sources in your library, so this reply is not cited.",
+  WARN_ATTACHMENT_IMAGE_NOT_SENT: "An attached image was not sent: this chat's model is not set up to read images. Turn that on under Model if it can.",
+  WARN_ATTACHMENT_TRUNCATED: "An attached file was too long for this model, so only its first part was included.",
+  WARN_ATTACHMENT_UNREADABLE: "No text could be read from an attached file, so it was not included.",
+};
 
 const OUTCOME_TEXT = {
   ACTIONS_COMPLETED: "Actions finished. Open the tool summary for each result.",
@@ -128,6 +136,29 @@ function Arguments({ value }) {
   );
 }
 
+/** A file a message carried: its picture for an image, otherwise its name. The file itself stays on the service. */
+function SentAttachment({ conversationId, attachment }) {
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (attachment.kind !== "image" || !conversationId) return undefined;
+    let gone = false;
+    api
+      .attachmentImage(conversationId, attachment.attachment_id)
+      .then(dataUrlOf)
+      .then((url) => !gone && setPreview(url))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [conversationId, attachment.attachment_id, attachment.kind]);
+  return (
+    <li className="attachment-chip">
+      {preview ? <img src={preview} alt="" className="attachment-thumb" /> : <span className="attachment-kind" aria-hidden="true">{attachment.kind === "image" ? "img" : attachment.kind === "pdf" ? "pdf" : "doc"}</span>}
+      <span className="attachment-name">{attachment.name}</span>
+    </li>
+  );
+}
+
 function ToolDrawer({ calls, onClose }) {
   return (
     <Sheet title="Tool activity" onClose={onClose}>
@@ -241,6 +272,13 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
         >
           {view.mode !== "ask" && <span className="mode-tag">{view.mode}</span>}
         </EditableMessage>
+        {view.attachments.length > 0 && (
+          <ul className="attachment-list sent" aria-label="Files attached to this message">
+            {view.attachments.map((row) => (
+              <SentAttachment key={row.attachment_id} conversationId={view.conversationId} attachment={row} />
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="assistant-block">
@@ -318,6 +356,8 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
               ? "Some sources contain instruction-like text. It was treated as data only and nothing was executed."
               : warning.status === "NOTE_CHAT_BOUND_TO_CLONED_REPOSITORY"
                 ? `This chat now works on the cloned repository at ${warning.detail}.`
+                : ATTACHMENT_NOTICES[warning.status]
+                ? ATTACHMENT_NOTICES[warning.status]
                 : warning.status === "WARN_NO_SOURCES_USED"
                 ? "No sources used: nothing in your local library matched this message, so this reply is the model's own and is not cited."
                 : warning.status === "WARN_NARRATION_CONTRADICTS_RECORDS"

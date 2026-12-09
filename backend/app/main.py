@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 import sqlite3
 from pathlib import Path, PurePath
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .attachments import MAX_PDF_BYTES, AttachmentError, attachment_file, list_attachments, save_attachment
 from .auth import (
     auth_status,
     browser_request_refusal,
@@ -74,6 +77,10 @@ from .models import (
     ConversationModelConfig,
     ConversationRepoRequest,
     ConversationUpdateRequest,
+    EngineLoadRequest,
+    EngineUnloadRequest,
+    ModelCopyRequest,
+    ModelImportRequest,
     ModelProbeRequest,
     ModelSettingsRequest,
     DirectoryPermissionRequest,
@@ -101,6 +108,10 @@ from .github_pull_requests import REPO_PATTERN as GITHUB_REPO_PATTERN
 from .governance_audit import list_governance_events
 from .permission_leases import verify_permission_lease_audit_chain
 from .model_settings import ModelSettingsError, public_model_settings, save_model_settings
+from .model_engine import EngineError, engine_status, reap_registered
+from .model_scheduler import SCHEDULER as ENGINE_SCHEDULER
+from .model_store import ModelStoreError, copy_model, import_model, list_models, remove_model, show_model
+from .transcription import MAX_AUDIO_BYTES, TranscriptionError, speech_status, transcribe
 from .multimodal import MULTIMODAL_SUFFIXES
 from .offline import build_offline_manifest
 from .memory import (
@@ -332,6 +343,9 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         require_remote_token(cfg, request.scope)
         return require_operator_auth(cfg, authorization=authorization, x_mucaro_token=x_mucaro_token)
 
+    # Engines left running by a Mucaro that was killed are stopped here; with no registry file this does nothing.
+    with contextlib.suppress(OSError, ValueError):
+        reap_registered(cfg)
     app = FastAPI(title="Mucaro AI", version="0.1.24", dependencies=[Depends(require_auth_unless_public)])
     app.add_middleware(BrowserRequestGuardMiddleware, cfg=cfg)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -959,6 +973,24 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             raise api_error(exc.status, exc.detail) from exc
         return {"status": "MODEL_SETTINGS_SAVED", "settings": saved, "providers": list_model_providers(cfg)}
 
+    @app.get("/speech")
+    def speech() -> dict:
+        return {"status": "SPEECH_STATUS_OK", **speech_status(cfg)}
+
+    @app.post("/transcribe")
+    async def transcribe_audio(
+        audio: UploadFile = File(...),
+        language: str | None = Form(default=None),
+        _auth: dict = Depends(require_auth),
+    ) -> dict:
+        data = await read_limited_upload(audio, MAX_AUDIO_BYTES)
+        try:
+            # The request to the speech server blocks, so it runs off the event loop.
+            result = await run_in_threadpool(transcribe, data, audio.content_type, language=language, cfg=cfg)
+        except TranscriptionError as exc:
+            raise api_error(exc.status, exc.detail, status_code=exc.http_status) from exc
+        return {"status": "TRANSCRIBED", **result}
+
     @app.post("/models/probe")
     def probe_models(req: ModelProbeRequest, _auth: dict = Depends(require_auth)) -> dict:
         try:
@@ -967,6 +999,81 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             raise api_error(exc.status, exc.detail) from exc
         except ModelProviderError as exc:
             raise api_error(exc.status, exc.detail, status_code=403) from exc
+
+    def model_store_error(exc: ModelStoreError) -> HTTPException:
+        status_code = {
+            "ERROR_MODEL_NOT_FOUND": 404,
+            "ERROR_MODEL_EXISTS": 409,
+            "ERROR_MODEL_IMPORT_NOT_PERMITTED": 403,
+            "ERROR_MODEL_STORE_DISK_FULL": 507,
+        }.get(exc.status, 400)
+        return api_error(exc.status, exc.detail, status_code=status_code)
+
+    def engine_error(exc: EngineError) -> HTTPException:
+        status_code = {
+            "ERROR_MODEL_NOT_FOUND": 404,
+            "ERROR_ENGINE_MODEL_NOT_LOADED": 404,
+            "ERROR_ENGINE_BUSY": 409,
+            "ERROR_PERMISSION_DENIED": 403,
+            "ERROR_ENGINE_MODEL_TOO_LARGE": 507,
+            "ERROR_ENGINE_BINARY_NOT_FOUND": 503,
+            "ERROR_ENGINE_START_FAILED": 503,
+            "ERROR_ENGINE_START_TIMEOUT": 504,
+        }.get(exc.status, 400)
+        return api_error(exc.status, exc.detail, status_code=status_code)
+
+    @app.get("/engine/ps")
+    def engine_ps() -> dict:
+        return {**ENGINE_SCHEDULER.ps(cfg), "engine": engine_status(cfg)}
+
+    @app.post("/engine/load")
+    def engine_load(req: EngineLoadRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return ENGINE_SCHEDULER.load(req.model, cfg)
+        except EngineError as exc:
+            raise engine_error(exc) from exc
+
+    @app.post("/engine/unload")
+    def engine_unload(req: EngineUnloadRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return ENGINE_SCHEDULER.unload(req.model, cfg)
+        except EngineError as exc:
+            raise engine_error(exc) from exc
+
+    @app.get("/engine/models")
+    def engine_models() -> dict:
+        try:
+            return list_models(cfg)
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.post("/engine/models/import")
+    def engine_model_import(req: ModelImportRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return import_model(req.path, req.name, cfg, replace=req.replace, capabilities=req.capabilities, actor="api")
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.post("/engine/models/copy")
+    def engine_model_copy(req: ModelCopyRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return copy_model(req.source, req.destination, cfg, actor="api")
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.get("/engine/models/{ref:path}")
+    def engine_model(ref: str) -> dict:
+        try:
+            return show_model(ref, cfg)
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
+
+    @app.delete("/engine/models/{ref:path}")
+    def engine_model_remove(ref: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return remove_model(ref, cfg, actor="api")
+        except ModelStoreError as exc:
+            raise model_store_error(exc) from exc
 
     @app.get("/offline-manifest")
     def offline_manifest(offline: bool = False) -> dict:
@@ -987,10 +1094,47 @@ def create_app(cfg: Settings = settings) -> FastAPI:
                 idempotency_key=req.idempotency_key,
                 interrupt=req.interrupt,
                 dismiss_pending_question=req.dismiss_pending_question,
+                attachment_ids=req.attachment_ids,
                 cfg=cfg,
             )
         except RunError as exc:
             raise run_error(exc) from exc
+
+    @app.get("/conversations/{conversation_id}/attachments")
+    def conversation_attachments(conversation_id: str) -> dict:
+        try:
+            return {"status": "ATTACHMENTS_OK", "attachments": list_attachments(conversation_id, cfg)}
+        except AttachmentError as exc:
+            raise api_error(exc.status, exc.detail) from exc
+
+    @app.post("/conversations/{conversation_id}/attachments")
+    async def upload_attachment(conversation_id: str, upload: UploadFile = File(...), _auth: dict = Depends(require_auth)) -> dict:
+        """Store one file for this chat. It is sent to a model only when a message names it."""
+        if get_conversation(conversation_id, cfg) is None:
+            raise api_error("ERROR_CONVERSATION_NOT_FOUND", "Conversation not found.", status_code=404)
+        content = await read_limited_upload(upload, MAX_PDF_BYTES)
+        try:
+            meta = save_attachment(conversation_id, upload.filename, content, cfg)
+        except AttachmentError as exc:
+            too_large = exc.status == "ERROR_ATTACHMENT_TOO_LARGE"
+            raise api_error(exc.status, exc.detail, status_code=413 if too_large else 400) from exc
+        return {"status": "ATTACHMENT_SAVED", "attachment": meta}
+
+    @app.get("/conversations/{conversation_id}/attachments/{attachment_id}")
+    def attachment_content(conversation_id: str, attachment_id: str) -> Response:
+        """The stored bytes of an image attachment, for its thumbnail. Other kinds are not served back."""
+        try:
+            path, meta = attachment_file(conversation_id, attachment_id, cfg)
+        except AttachmentError as exc:
+            raise api_error(exc.status, exc.detail, status_code=404) from exc
+        if meta["kind"] != "image":
+            raise api_error("ERROR_ATTACHMENT_NOT_PREVIEWABLE", "Only image attachments have a preview.", status_code=404)
+        return Response(
+            content=path.read_bytes(),
+            media_type=meta["media_type"],
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600",
+                     "Content-Security-Policy": "default-src 'none'; sandbox"},
+        )
 
     @app.patch("/conversations/{conversation_id}/messages/{message_key}")
     def edit_message(

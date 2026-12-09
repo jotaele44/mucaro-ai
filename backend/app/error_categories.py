@@ -52,6 +52,10 @@ _RULES: tuple[tuple[str, str], ...] = (
     ("REMOTE_MODEL", "MODEL_UNAVAILABLE"),
     ("MODEL_ROUTE", "MODEL_UNAVAILABLE"),  # no eligible model for this turn
     ("MODEL_SETTINGS", "INPUT_INVALID"),
+    ("SPEECH_SERVER_NOT_SET", "INPUT_INVALID"),  # voice input needs a speech server set in Settings
+    ("SPEECH_SERVER", "REMOTE_SERVICE_UNAVAILABLE"),
+    ("SPEECH_RESPONSE", "REMOTE_SERVICE_UNAVAILABLE"),
+    ("AUDIO_TYPE", "UNSUPPORTED_FORMAT"),
     ("NO_RETRIEVAL_CONTEXT", "SOURCE_UNAVAILABLE"),  # sources exist but none matches the question
     ("SEARCH_KEY", "REMOTE_SERVICE_UNAVAILABLE"),
     ("FETCH_FAILED", "REMOTE_SERVICE_UNAVAILABLE"),
