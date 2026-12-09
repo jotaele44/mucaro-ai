@@ -53,6 +53,7 @@ export function TasksDrawer({ onClose, options, onOpenConversation }) {
     <Sheet title="Background tasks" onClose={onClose}>
       <ScheduledTasks
         options={options}
+        onChanged={() => load(null)}
         onOpenConversation={(id) => {
           onOpenConversation(id);
           onClose();

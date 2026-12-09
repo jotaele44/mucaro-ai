@@ -93,8 +93,10 @@ export function App() {
       const payload = await api.conversations();
       setConversations(payload.conversations || []);
       setListLoaded(true);
+      return payload.conversations || [];
     } catch {
       /* surfaced by the health banner */
+      return null;
     }
   }, []);
 
@@ -104,12 +106,18 @@ export function App() {
   const pollActivity = useCallback(async () => {
     try {
       const payload = await api.conversationActivity();
-      // Only a tab in the background announces: the open tab already shows the change in the list.
-      if (document.hidden) showNotifications(notificationsFor(rowsRef.current, payload.activity), (id) => openRef.current?.(id));
-      const stale = applyActivity(rowsRef.current, payload.activity).stale;
+      const before = rowsRef.current;
+      const stale = applyActivity(before, payload.activity).stale;
       // Applied to whatever the list is by then, so a list reloaded meanwhile is not replaced by an older one.
       setConversations((current) => applyActivity(current, payload.activity).rows);
-      if (stale) loadConversations();
+      const listed = stale ? await loadConversations() : null;
+      // Only a tab in the background announces: the open tab already shows the change in the list. The change is
+      // measured against the rows from before this poll; a chat new to this tab (a scheduled run) is named from
+      // the reloaded list.
+      if (document.hidden) {
+        const titles = Object.fromEntries((listed || []).map((row) => [row.conversation_id, row.title]));
+        showNotifications(notificationsFor(before, payload.activity, titles), (id) => openRef.current?.(id));
+      }
     } catch {
       /* surfaced by the health banner */
     }

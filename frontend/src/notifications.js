@@ -12,15 +12,16 @@ export const IDLE_ACTIVITY_POLL_MS = 30000;
 /**
  * What changed between the rows the page already shows and a fresh activity map, as notifications.
  * A chat that starts waiting on the person, or whose newest finished run changed, gets one; nothing else does.
+ * `titles` names chats the rows do not list yet (a chat a schedule just started).
  */
-export function notificationsFor(rows, activity) {
+export function notificationsFor(rows, activity, titles = {}) {
   const byId = new Map((rows || []).map((row) => [row.conversation_id, row]));
   const notes = [];
   for (const [id, fresh] of Object.entries(activity && typeof activity === "object" ? activity : {})) {
     if (!fresh || typeof fresh !== "object") continue;
     const row = byId.get(id);
     const before = row?.activity || {};
-    const title = row?.title || "A chat";
+    const title = row?.title || titles?.[id] || "A chat";
     if (WAITING_TEXT[fresh.state] && before.state !== fresh.state) {
       notes.push({ conversationId: id, tag: `${id}:${fresh.state}`, title, body: `${title} ${WAITING_TEXT[fresh.state]}.` });
       continue;

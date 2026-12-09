@@ -114,7 +114,7 @@ function NewSchedule({ options, onCreated }) {
 }
 
 // Scheduled tasks (Phase 4a), shown at the top of Background tasks.
-export function ScheduledTasks({ options, onOpenConversation }) {
+export function ScheduledTasks({ options, onOpenConversation, onChanged }) {
   const [rows, setRows] = useState(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState(null);
@@ -140,6 +140,7 @@ export function ScheduledTasks({ options, onOpenConversation }) {
     try {
       await fn();
       await load();
+      onChanged?.(); // Run now starts a run: the run list below is re-read
     } catch (err) {
       setError(err);
     }
