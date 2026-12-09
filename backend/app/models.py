@@ -50,9 +50,15 @@ class ModelServerSettings(BaseModel):
     api_key: str | None = Field(default=None, max_length=2000)
 
 
+class SpeechServerSettings(ModelServerSettings):
+    # Sending recordings to a server that is not on this computer needs this explicit yes.
+    allow_remote: bool | None = None
+
+
 class ModelSettingsRequest(BaseModel):
     local: ModelServerSettings | None = None
     remote: ModelServerSettings | None = None
+    speech: SpeechServerSettings | None = None
 
 
 class ModelProbeRequest(BaseModel):
