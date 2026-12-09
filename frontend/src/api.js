@@ -9,6 +9,8 @@ const LAUNCH_TOKEN_KEY = "mucaro.launchToken";
 const REQUEST_TIMEOUT_MS = 30000;
 const HEALTH_TIMEOUT_MS = 5000;
 const UPLOAD_TIMEOUT_MS = 120000;
+// The service waits up to 120 s for the speech server, so the page waits a little longer than that.
+const TRANSCRIBE_TIMEOUT_MS = 150000;
 // The server sends a keep-alive comment every 10 s; a stream that is silent for 25 s is dead.
 const STREAM_IDLE_MS = 25000;
 
@@ -249,6 +251,15 @@ export const api = {
   config: () => request("/config"),
   models: () => request("/models"),
   saveModelSettings: (payload) => request("/models/settings", json("PUT", payload)),
+  // Voice input: whether a speech-to-text server is set, and a recording turned into text (the audio is not kept).
+  speech: () => request("/speech"),
+  transcribe: (blob, language) => {
+    const form = new FormData();
+    const ext = (blob.type.split("/")[1] || "webm").split(";")[0];
+    form.append("audio", blob, `recording.${ext}`);
+    if (language) form.append("language", language);
+    return request("/transcribe", { method: "POST", body: form, timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+  },
   probeModels: (baseUrl, apiKey) => request("/models/probe", json("POST", apiKey ? { base_url: baseUrl, api_key: apiKey } : { base_url: baseUrl })),
   offlineManifest: (offline = false) => request(`/offline-manifest?offline=${offline ? "true" : "false"}`),
   modes: () => request("/work-runs/modes"),
