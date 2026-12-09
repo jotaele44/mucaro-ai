@@ -195,6 +195,102 @@
       "parent_requirement_ids": [
         "TGT-026"
       ]
+    },
+    {
+      "delta_id": "SD-014",
+      "classification": "ENHANCEMENT",
+      "title": "Built-in model engine: Mucaro cannot run a local model itself; it only calls an external OpenAI-compatible server",
+      "discovered_by": "Ollama capability-gap assessment 2026-12-02",
+      "evidence": [
+        "backend/app/model_router.py MODEL_PROVIDER_SPECS has no provider that runs a model",
+        "_architecture/release/local_ai_declaration_v1.json limitations: a local model server must be installed and running",
+        "_architecture/runtime_independence_v1.json local_model target is OPTIONAL_BUNDLED_MODEL_ENGINE_OR_USER_SELECTED_LOOPBACK_ENGINE"
+      ],
+      "adopted": true,
+      "adoption_authority": "Project owner decision in the active session, 2026-12-02: asked what is left for Mucaro to be comparable to Ollama, chose the 'full runtime peer' scope (Mucaro runs local models itself, manages model weights and serves a model API to other apps) and approved the phased implementation plan. Adopted scope: a bundled, supervised llama.cpp server as one optional provider adapter, with a scheduler. Not adopted: pulling from or pushing to the Ollama registry, in-process inference, model conversion or quantization, non-Apple GPU scheduling, and packaged Windows or Linux releases (SD-013).",
+      "parent_requirement_ids": [
+        "TGT-008",
+        "TGT-010",
+        "TGT-026"
+      ]
+    },
+    {
+      "delta_id": "SD-015",
+      "classification": "ENHANCEMENT",
+      "title": "Model store and pull: Mucaro neither stores nor downloads model weights",
+      "discovered_by": "Ollama capability-gap assessment 2026-12-02",
+      "evidence": [
+        "_architecture/release/local_ai_declaration_v1.json limitations: Mucaro does not ship or download model weights",
+        "_architecture/runtime_independence_v1.json allows optional download operations explicitly initiated by the operator"
+      ],
+      "adopted": true,
+      "adoption_authority": "Project owner decision in the active session, 2026-12-02: asked what is left for Mucaro to be comparable to Ollama, chose the 'full runtime peer' scope (Mucaro runs local models itself, manages model weights and serves a model API to other apps) and approved the phased implementation plan. Adopted scope: a local content-addressed model store, local GGUF import and operator-initiated download from Hugging Face. Not adopted: pulling from or pushing to the Ollama registry, in-process inference, model conversion or quantization, non-Apple GPU scheduling, and packaged Windows or Linux releases (SD-013).",
+      "parent_requirement_ids": [
+        "TGT-008",
+        "INV-004"
+      ]
+    },
+    {
+      "delta_id": "SD-016",
+      "classification": "ENHANCEMENT",
+      "title": "Model API for other applications: Mucaro serves no model API; its routes are workbench routes behind the operator token",
+      "discovered_by": "Ollama capability-gap assessment 2026-12-02",
+      "evidence": [
+        "backend/app/main.py has no /v1 or /api model routes",
+        "backend/app/desktop_shell.py _bind_loopback binds a random port and the operator token unlocks every route"
+      ],
+      "adopted": true,
+      "adoption_authority": "Project owner decision in the active session, 2026-12-02: asked what is left for Mucaro to be comparable to Ollama, chose the 'full runtime peer' scope (Mucaro runs local models itself, manages model weights and serves a model API to other apps) and approved the phased implementation plan. Adopted scope: a separate model API listener, off by default, with scoped keys and OpenAI-compatible and Ollama-compatible endpoints. Not adopted: pulling from or pushing to the Ollama registry, in-process inference, model conversion or quantization, non-Apple GPU scheduling, and packaged Windows or Linux releases (SD-013).",
+      "parent_requirement_ids": [
+        "TGT-008",
+        "INV-004"
+      ]
+    },
+    {
+      "delta_id": "SD-017",
+      "classification": "ENHANCEMENT",
+      "title": "Neural embeddings: retrieval's semantic store uses hashed feature vectors, not an embedding model",
+      "discovered_by": "Ollama capability-gap assessment 2026-12-02",
+      "evidence": [
+        "backend/app/semantic_store.py EMBEDDING_MODEL is local_hash_embedding_v2",
+        "docs/PHASE2_QUEUE.md lists a neural vector store as queued"
+      ],
+      "adopted": true,
+      "adoption_authority": "Project owner decision in the active session, 2026-12-02: asked what is left for Mucaro to be comparable to Ollama, chose the 'full runtime peer' scope (Mucaro runs local models itself, manages model weights and serves a model API to other apps) and approved the phased implementation plan. Adopted scope: an opt-in neural retrieval strategy with its own store, not the default until the retrieval evaluation shows a gain. Not adopted: pulling from or pushing to the Ollama registry, in-process inference, model conversion or quantization, non-Apple GPU scheduling, and packaged Windows or Linux releases (SD-013).",
+      "parent_requirement_ids": [
+        "TGT-008"
+      ]
+    },
+    {
+      "delta_id": "SD-018",
+      "classification": "ENHANCEMENT",
+      "title": "Derived models: there is no way to define a named model from a base model plus a system prompt, template and parameters",
+      "discovered_by": "Ollama capability-gap assessment 2026-12-02",
+      "evidence": [
+        "backend/app/model_router.py fixes temperature and max_tokens for every local model and has no per-model parameters"
+      ],
+      "adopted": true,
+      "adoption_authority": "Project owner decision in the active session, 2026-12-02: asked what is left for Mucaro to be comparable to Ollama, chose the 'full runtime peer' scope (Mucaro runs local models itself, manages model weights and serves a model API to other apps) and approved the phased implementation plan. Adopted scope: a model specification format, derived manifests that share base blobs, and a Modelfile importer without Go templates. Not adopted: pulling from or pushing to the Ollama registry, in-process inference, model conversion or quantization, non-Apple GPU scheduling, and packaged Windows or Linux releases (SD-013).",
+      "parent_requirement_ids": [
+        "TGT-008",
+        "TGT-010"
+      ]
+    },
+    {
+      "delta_id": "SD-019",
+      "classification": "ENHANCEMENT",
+      "title": "Vision input: the local model path is text-only and image input routes as MODALITY_UNSUPPORTED",
+      "discovered_by": "Ollama capability-gap assessment 2026-12-02",
+      "evidence": [
+        "_architecture/release/local_ai_declaration_v1.json limitations: text-only modality",
+        "backend/app/model_routing_policy.py routes image and audio as MODALITY_UNSUPPORTED"
+      ],
+      "adopted": true,
+      "adoption_authority": "Project owner decision in the active session, 2026-12-02: asked what is left for Mucaro to be comparable to Ollama, chose the 'full runtime peer' scope (Mucaro runs local models itself, manages model weights and serves a model API to other apps) and approved the phased implementation plan. Adopted scope: image input for local models that carry a multimodal projector. Audio stays unsupported. Not adopted: pulling from or pushing to the Ollama registry, in-process inference, model conversion or quantization, non-Apple GPU scheduling, and packaged Windows or Linux releases (SD-013).",
+      "parent_requirement_ids": [
+        "TGT-008",
+        "TGT-010"
+      ]
     }
   ]
 }

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mucaro.local/schemas/model_manifest.schema.json",
+  "title": "Mucaro Model Manifest 1.0",
+  "description": "MODEL_ROUTING contract: names one model in the local model store and lists the content-addressed blobs it is made of (SD-015). Holds digests, sizes and header facts only; never weight bytes or a host path.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "ref", "namespace", "model", "tag", "created_at", "layers", "origin", "base", "gguf",
+    "capabilities", "parameters", "system", "template", "manifest_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": "mucaro-model-manifest/1.0"},
+    "ref": {"type": "string", "minLength": 1},
+    "namespace": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"},
+    "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"},
+    "tag": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"},
+    "created_at": {"type": "string", "minLength": 1},
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "digest", "size"],
+        "properties": {
+          "role": {"enum": ["weights", "projector", "adapter"]},
+          "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+          "size": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "repo", "revision", "filename"],
+      "properties": {
+        "kind": {"enum": ["local_import", "huggingface", "derived"]},
+        "repo": {"type": ["string", "null"]},
+        "revision": {"type": ["string", "null"]},
+        "filename": {"type": ["string", "null"], "pattern": "^[^/\\\\]+$"}
+      }
+    },
+    "base": {"type": ["string", "null"]},
+    "gguf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "tensor_count", "metadata_entry_count", "kind", "architecture", "context_length"],
+      "properties": {
+        "version": {"type": "integer"},
+        "tensor_count": {"type": "integer", "minimum": 0},
+        "metadata_entry_count": {"type": "integer", "minimum": 0},
+        "kind": {"enum": ["text", "embedding", "projector", "adapter"]},
+        "architecture": {"type": ["string", "null"]},
+        "general_type": {"type": ["string", "null"]},
+        "name": {"type": ["string", "null"]},
+        "file_type": {"type": ["integer", "null"]},
+        "context_length": {"type": ["integer", "null"]},
+        "embedding_length": {"type": ["integer", "null"]},
+        "block_count": {"type": ["integer", "null"]},
+        "projector_type": {"type": ["string", "null"]},
+        "has_chat_template": {"type": "boolean"},
+        "chat_template_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["text.generate", "embedding.generate", "vision.analyze", "tool.call"]}
+    },
+    "parameters": {"type": "object"},
+    "system": {"type": ["string", "null"]},
+    "template": {"type": ["string", "null"]},
+    "manifest_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

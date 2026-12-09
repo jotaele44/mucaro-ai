@@ -47,6 +47,7 @@ RECORD_SCHEMAS: dict[str, str] = {
     "model_route_decision": "model_route_decision.schema.json",
     "model_runtime": "model_runtime.schema.json",
     "model_failover": "model_failover.schema.json",
+    "model_manifest": "model_manifest.schema.json",
     "release_receipt": "release_receipt.schema.json",
     "release_scope_manifest": "release_scope_manifest.schema.json",
     "release_acceptance_ledger": "release_acceptance_ledger.schema.json",
@@ -66,7 +67,7 @@ CONTRACT_FAMILIES: dict[str, tuple[str, ...]] = {
     "ARTIFACT": ("artifact_identity",),
     "CITATION": ("citation_record", "answer_trace"),
     "MEMORY": ("memory_item", "memory_selection"),
-    "MODEL_ROUTING": ("model_route_decision", "model_runtime", "model_failover"),
+    "MODEL_ROUTING": ("model_route_decision", "model_runtime", "model_failover", "model_manifest"),
     "CERTIFICATION": (
         "release_receipt", "release_scope_manifest", "release_acceptance_ledger", "offline_independence_receipt",
     ),
