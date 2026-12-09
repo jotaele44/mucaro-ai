@@ -161,6 +161,19 @@ another computer receives your recordings, so it needs **Allow a server on anoth
 `MUCARO_AI_LIVE_MODE=1`. Browsers allow the microphone only on `localhost` or an `https` address,
 so on a phone voice input needs phone access over TLS.
 
+**Scheduled tasks.** In **Background tasks → Scheduled**, a schedule sends a message to its own
+chat every N minutes (15 or more), daily at a time, or weekly on a day, in this computer's local
+time, with the mode and default model you choose. Nothing is approved for you: a run that needs a
+decision waits at the approval card, and while it waits the next times are skipped rather than
+stacked up. Schedules fire only while Mucaro is running; a time missed while it was closed is
+recorded as missed, not replayed. **Run now**, **Pause** and **Delete** are on each schedule;
+deleting one keeps its chat. Set `MUCARO_AI_SCHEDULER=0` to stop schedules from firing.
+
+**Notifications.** **Settings → Notifications** asks the browser for permission. A Mucaro tab
+in the background then tells you when a chat finishes, fails or needs your approval, including
+chats started by a schedule. Like the microphone, browser notifications need `localhost` or
+`https`. There are no phone push notifications.
+
 Copy `.env.example` to `.env` and fill only what you need. `scripts/launch_app.py`
 and `scripts/dev_start.py` load `.env` automatically (shell-exported values win);
 when running `uvicorn` or `mucaro serve` directly, export the variables in your
@@ -173,6 +186,7 @@ shell instead.
 - `MUCARO_AI_LOCAL_MODEL_URL`, `MUCARO_AI_LOCAL_MODEL`: defaults for a model served on this computer through an OpenAI-compatible API (Ollama, LM Studio, llama.cpp). Default URL is `http://127.0.0.1:11434/v1`; with no model named, the first model the server lists is used.
 - `MUCARO_AI_REMOTE_MODEL_URL`, `MUCARO_AI_REMOTE_MODEL`, `MUCARO_AI_REMOTE_MODEL_API_KEY`: defaults for an OpenAI-compatible server on another machine (vLLM, a remote Ollama, a hosted open-model endpoint). Content is sent there only for chats that allow it.
 - `MUCARO_AI_SPEECH_URL`, `MUCARO_AI_SPEECH_MODEL`, `MUCARO_AI_SPEECH_API_KEY`: defaults for the voice-input speech-to-text server (OpenAI-compatible `/audio/transcriptions`). The model defaults to `whisper-1`. Settings saved in the app win.
+- `MUCARO_AI_SCHEDULER=0`: scheduled tasks do not fire (they can still be created, edited and run by hand). Default is on.
 - `MUCARO_AI_MODEL_EFFORT`: how much the live Anthropic model thinks before it answers: `low` (default, fastest first word), `medium`, `high`, `xhigh`, `max`, or `default` to leave it to the model. It is sent only to models that accept it.
 - `MUCARO_AI_MAX_UPLOAD_BYTES`: API upload limit. Default is 25 MB.
 - `MUCARO_AI_SQLITE_WAL=0`: keep SQLite's rollback journal instead of WAL (the default), for example when the data directory is on a network share.

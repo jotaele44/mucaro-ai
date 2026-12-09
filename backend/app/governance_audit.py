@@ -28,6 +28,7 @@ EVENT_KINDS = (
     "LEASE_GRANTED",
     "LEASE_REVOKED",
     "MODEL_SETTINGS_CHANGED",
+    "SCHEDULE_CHANGED",
 )
 
 # Keys that may never appear in an event, at any depth. A caller that passes one is a bug, so it is refused.

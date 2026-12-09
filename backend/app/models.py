@@ -184,6 +184,30 @@ class MessageRequest(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
+class ScheduleCadence(BaseModel):
+    kind: Literal["interval", "daily", "weekly"]
+    minutes: int | None = Field(default=None, ge=1, le=10080)
+    time: str | None = Field(default=None, max_length=5)
+    weekday: str | None = Field(default=None, max_length=9)
+
+
+class ScheduleRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=1, max_length=20000)
+    mode: Literal["plan", "ask", "auto"] = "ask"
+    cadence: ScheduleCadence
+    options: RunOptions = Field(default_factory=RunOptions)
+
+
+class ScheduleUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    prompt: str | None = Field(default=None, min_length=1, max_length=20000)
+    mode: Literal["plan", "ask", "auto"] | None = None
+    cadence: ScheduleCadence | None = None
+    options: RunOptions | None = None
+    enabled: bool | None = None
+
+
 class MessageEditRequest(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
     expected_revision: int = Field(default=0, ge=0)

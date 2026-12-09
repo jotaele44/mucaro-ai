@@ -8,7 +8,7 @@
   "required": ["event_id", "event", "actor", "created_at", "details", "previous_event_sha256", "event_sha256"],
   "properties": {
     "event_id": {"type": "string", "pattern": "^govevent_[a-f0-9]+$"},
-    "event": {"enum": ["SOURCE_INGESTED", "SOURCE_DELETED", "WEB_SNAPSHOT_PERSISTED", "DIRECTORY_GRANTED", "DIRECTORY_REVOKED", "LEASE_GRANTED", "LEASE_REVOKED", "MODEL_SETTINGS_CHANGED"]},
+    "event": {"enum": ["SOURCE_INGESTED", "SOURCE_DELETED", "WEB_SNAPSHOT_PERSISTED", "DIRECTORY_GRANTED", "DIRECTORY_REVOKED", "LEASE_GRANTED", "LEASE_REVOKED", "MODEL_SETTINGS_CHANGED", "SCHEDULE_CHANGED"]},
     "actor": {"type": "string", "minLength": 1},
     "created_at": {"type": "string", "minLength": 1},
     "details": {"type": "object"},

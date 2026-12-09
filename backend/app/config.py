@@ -72,6 +72,9 @@ class Settings:
     allow_public_bind: bool = False
     distribution_channel: str = DEFAULT_DISTRIBUTION_CHANNEL
     max_ingest_bytes: int = DEFAULT_MAX_INGEST_BYTES
+    # Scheduled tasks fire from an in-process thread. Off unless the app is started from Settings.load, so tests and
+    # embedded uses never start it by accident; MUCARO_AI_SCHEDULER=0 turns it off for a running service.
+    scheduler_enabled: bool = False
 
     @classmethod
     def load(cls) -> "Settings":
@@ -108,6 +111,7 @@ class Settings:
             deployment_profile=os.getenv("MUCARO_AI_DEPLOYMENT_PROFILE", "local").strip().lower() or "local",
             allow_public_bind=parse_bool(os.getenv("MUCARO_AI_ALLOW_PUBLIC_BIND"), False),
             distribution_channel=distribution_channel,
+            scheduler_enabled=parse_bool(os.getenv("MUCARO_AI_SCHEDULER"), True),
         )
 
     def ensure_dirs(self) -> None:

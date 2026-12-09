@@ -3,9 +3,10 @@ import { api } from "../../api.js";
 import { CleartextNotice } from "../CleartextNotice.jsx";
 import { ModelSetup, modelOf } from "../ModelSetup.jsx";
 import { VoiceSettings } from "../VoiceSettings.jsx";
+import { NotificationSettings } from "../NotificationSettings.jsx";
 import { useOnline } from "../../online.js";
 
-// One settings home (TGT-033): model, voice input, retrieval, access token and offline capability view.
+// One settings home (TGT-033): model, voice input, notifications, retrieval, access token and offline capability view.
 export function SettingsWorkspace({ options, onOptionsChange, announce }) {
   const [manifest, setManifest] = useState(null);
   const [config, setConfig] = useState(null);
@@ -39,6 +40,8 @@ export function SettingsWorkspace({ options, onOptionsChange, announce }) {
       <p className="muted small">Each chat keeps the model it was started with; change it from the chat's Model button.</p>
 
       <VoiceSettings announce={announce} />
+
+      <NotificationSettings announce={announce} />
 
       <fieldset className="panel">
         <legend>Retrieval</legend>

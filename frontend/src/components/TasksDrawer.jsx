@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { STATE_LABEL } from "../feed.js";
+import { ScheduledTasks } from "./ScheduledTasks.jsx";
 import { Sheet } from "./Sheet.jsx";
 
 function duration(start, end) {
@@ -27,8 +28,8 @@ function Transcript({ runId }) {
   );
 }
 
-// Background tasks (F18): every run with its state, timing and receipt-derived tool counts.
-export function TasksDrawer({ onClose }) {
+// Background tasks (F18): schedules first, then every run with its state, timing and receipt-derived tool counts.
+export function TasksDrawer({ onClose, options, onOpenConversation }) {
   const [runs, setRuns] = useState([]);
   const [next, setNext] = useState(null);
   const [open, setOpen] = useState(null);
@@ -50,6 +51,14 @@ export function TasksDrawer({ onClose }) {
 
   return (
     <Sheet title="Background tasks" onClose={onClose}>
+      <ScheduledTasks
+        options={options}
+        onOpenConversation={(id) => {
+          onOpenConversation(id);
+          onClose();
+        }}
+      />
+      <h3 className="runs-heading">Runs</h3>
       {error && <p className="error-text" role="alert">{error.status}: {error.message}</p>}
       {!runs.length && !error && <p className="muted">No tasks yet.</p>}
       <ul className="task-list">
