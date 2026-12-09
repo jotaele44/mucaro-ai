@@ -58,8 +58,8 @@ def plan(register: dict[str, Any], source_hash: str) -> dict[str, Any]:
     caps = unique_rows(cap["requirements"], "requirement_id", "capabilities")
     releases = unique_rows(rel["requirements"], "requirement_id", "release")
     blockers = unique_rows(register["blocker_ledger"], "blocker_id", "blockers")
-    require(len(caps) == 100 and len(releases) == 139 and len(blockers) == 6,
-            "canonical denominators differ from 100/139/6")
+    require(len(caps) == 100 and len(releases) == 145 and len(blockers) == 6,
+            "canonical denominators differ from 100/145/6")
     cap_open = {i: x for i, x in caps.items() if x["projected_state"] != "PASS"}
     rel_open = {i: x for i, x in releases.items()
                 if x["scope_state"] != "NOT_APPLICABLE" and x["state"] != "PASS"}
