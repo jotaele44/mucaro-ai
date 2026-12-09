@@ -58,7 +58,7 @@
     },
     {
       "id": "local_model",
-      "current_state": "EXTERNAL_LOOPBACK_SERVER_OPTIONAL",
+      "current_state": "BUNDLED_ENGINE_WIRED_IN_MACOS_BUILD_NOT_YET_VERIFIED_ON_APPLE_SILICON_AND_EXTERNAL_LOOPBACK_SERVER_OPTIONAL",
       "target": "OPTIONAL_BUNDLED_MODEL_ENGINE_OR_USER_SELECTED_LOOPBACK_ENGINE",
       "runtime_external_work_allowed": true
     },

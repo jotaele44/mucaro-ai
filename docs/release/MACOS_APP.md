@@ -29,11 +29,19 @@ the folder yourself if you want your data gone.
 - A Mac with Apple Silicon (arm64) running macOS 14 or later. The minimum was
   raised from 13 because the pinned GIS libraries publish arm64 wheels only
   for macOS 14 and later (RC-008).
-- The app includes Python, the GUI, the schemas and the GIS libraries. It
-  does **not** include:
-  - a language model — answers use the deterministic local synthesizer until
-    you run an OpenAI-compatible local server such as Ollama, llama.cpp or
-    LM Studio;
+- The app includes Python, the GUI, the schemas and the GIS libraries. The
+  build also places a pinned llama.cpp `llama-server` (MIT licence, text at
+  `runtime/bin/LICENSE.llama-cpp`) inside the app as the built-in model
+  engine. **This bundled engine has not yet been verified on Apple Silicon:**
+  the build receipt records a `bundled_engine` check (files present, arm64,
+  `llama-server --version` runs) that does not fail the build, and the app
+  check records what the running app reports under `builtin_engine`. Until a
+  macOS build shows both, treat the built-in engine as unconfirmed.
+- The app does **not** include:
+  - model weights — import a GGUF file with `mucaro engine import` for the
+    built-in engine, or run an OpenAI-compatible local server such as Ollama,
+    llama.cpp or LM Studio. Without either, answers use the deterministic
+    local synthesizer;
   - tesseract / Poppler (for OCR);
   - Playwright/Chromium (for rendered web pages);
   - the Anthropic SDK.

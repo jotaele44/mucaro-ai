@@ -92,6 +92,21 @@ def test_sboms_are_deterministic_and_scope_the_gui_runtime() -> None:
     assert scopes["vite"] == "excluded"
 
 
+def test_model_engine_sbom_lists_the_pinned_archive_and_every_installed_file() -> None:
+    manifest_path = ROOT / "packaging/engine/llama-cpp.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    spec = manifest["targets"]["macos-arm64"]
+    bom = sg.native_engine_sbom(manifest_path, target="macos-arm64", root=ROOT, app_version="0.0.0")
+    assert bom == sg.native_engine_sbom(manifest_path, target="macos-arm64", root=ROOT, app_version="0.0.0")
+    archive, *files = bom["components"]
+    assert archive["purl"] == f"pkg:github/ggml-org/llama.cpp@{manifest['release']}"
+    assert archive["hashes"] == [{"alg": "SHA-256", "content": spec["sha256"]}]
+    assert archive["licenses"] == [{"license": {"id": "MIT"}}]
+    assert [row["name"] for row in files] == [member["install"] for member in spec["members"]]
+    assert all(row["scope"] == "required" and len(row["hashes"][0]["content"]) == 64 for row in bom["components"])
+    assert bom["metadata"]["properties"] == [{"name": "mucaro:source", "value": "packaging/engine/llama-cpp.json"}]
+
+
 def test_loopback_only_classification() -> None:
     assert sg.loopback_only(["127.0.0.1:8000", "::1:8000"])
     assert not sg.loopback_only(["0.0.0.0:8000"])

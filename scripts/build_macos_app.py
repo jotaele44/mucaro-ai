@@ -9,8 +9,13 @@ the frozen app headless, zips it with ditto and writes a hashed manifest and rec
 Developer ID signing, notarization and stapling need credentials (BLK-SIGN-001); the
 receipt says so instead of implying them.
 
+The built-in model engine (llama.cpp ``llama-server``) pinned in
+``packaging/engine/llama-cpp.json`` is downloaded, checked against its pinned digests and
+placed in the bundle under ``runtime/bin``. Its checks are recorded but do not fail the
+build yet: the bundled engine has not been verified on Apple Silicon (SD-014).
+
 ``--structural`` builds the onedir tree on a non-macOS host to check the spec and the
-frozen service only; it never yields a distributable app.
+frozen service only; it never yields a distributable app and carries no engine.
 """
 
 from __future__ import annotations
@@ -42,6 +47,13 @@ MINIMUM_OS = "14.0"  # pinned pyproj/rasterio arm64 wheels require macOS 14 (RC-
 PYINSTALLER_VERSION = "6.22.3"
 FORBIDDEN_BUNDLE_NAMES = {".env", "mucaro_ai.sqlite3", "instance.json", ".git"}
 SCHEMA_VERSION = "mucaro-macos-app-build/1.0"
+ENGINE_MANIFEST = ROOT / "packaging" / "engine" / "llama-cpp.json"
+ENGINE_TARGET = "macos-arm64"
+ENGINE_BUNDLE_DIR = "runtime/bin"
+ENGINE_EXECUTABLE = "llama-server"
+# Recorded in the receipt, never blocking: Gatekeeper rejects ad-hoc builds (BLK-SIGN-001) and the
+# bundled engine is unverified on Apple Silicon until a macOS build has run it (SD-014).
+NON_BLOCKING_CHECKS = frozenset({"gatekeeper", "bundled_engine"})
 
 
 def _run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -157,6 +169,110 @@ def build_icns(workdir: Path) -> Path | None:
     return icns
 
 
+# --- built-in model engine
+
+
+def stage_engine(stage: Path, *, archive: Path | None = None) -> dict[str, Any]:
+    """Install the pinned macOS engine into ``stage``; every file is checked against its pinned digest.
+
+    A failure is returned, not raised: the app is then built without an engine and the receipt says so.
+    """
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from backend.app.config import Settings
+    from backend.app.engine_source import materialize_engine
+    from backend.app.model_engine import EngineError
+
+    with tempfile.TemporaryDirectory(prefix="mucaro-engine-build-") as scratch:
+        root = Path(scratch)
+        cfg = Settings(
+            project_root=root,
+            data_dir=root / "data",
+            input_dir=root / "data" / "input",
+            processed_dir=root / "data" / "processed",
+            export_dir=root / "data" / "exports",
+            index_dir=root / "data" / "indexes",
+            sqlite_path=root / "data" / "processed" / "engine-build.sqlite3",
+            default_model_provider="mock",
+            default_model_name="mock",
+        )
+        cfg.ensure_dirs()
+        try:
+            installed = materialize_engine(manifest_path=ENGINE_MANIFEST, target=ENGINE_TARGET, destination=stage, archive=archive, cfg=cfg)
+        except EngineError as exc:
+            return {"ok": False, "staged": False, "status": exc.status, "detail": str(exc)[:500]}
+        except OSError as exc:
+            return {"ok": False, "staged": False, "status": "ERROR_ENGINE_STAGE_IO", "detail": str(exc)[:500]}
+    return {
+        "ok": True,
+        "staged": True,
+        "status": installed["status"],
+        "release": installed.get("release"),
+        "target": installed.get("target"),
+        "source_sha256": installed.get("source_sha256"),
+        "member_count": installed.get("member_count"),
+        "total_bytes": installed.get("total_bytes"),
+        "directory": str(stage),
+    }
+
+
+def engine_members() -> list[dict[str, Any]]:
+    manifest = json.loads(ENGINE_MANIFEST.read_text(encoding="utf-8"))
+    return list(manifest["targets"][ENGINE_TARGET]["members"])
+
+
+def bundled_engine_dir(root: Path) -> Path | None:
+    """The directory inside a built app or onedir tree that holds the engine, if any."""
+    for candidate in sorted(root.rglob(ENGINE_EXECUTABLE)):
+        if candidate.parent.as_posix().endswith(ENGINE_BUNDLE_DIR) and candidate.is_file():
+            return candidate.parent
+    return None
+
+
+def make_engine_executable(root: Path) -> None:
+    """Data files can lose their mode in the bundle; the engine launcher must stay executable."""
+    folder = bundled_engine_dir(root)
+    if folder is None:
+        return
+    for member in engine_members():
+        path = folder / member["install"]
+        if member.get("executable") and path.is_file():
+            path.chmod(0o755)
+
+
+def verify_bundled_engine(root: Path, *, run: bool) -> dict[str, Any]:
+    """Presence, architecture and a version run of the engine inside the built app.
+
+    Signing rewrites Mach-O files, so digests are compared before bundling (``stage_engine``); here the
+    count of files still byte-identical to the pin is an observation only.
+    """
+    folder = bundled_engine_dir(root)
+    if folder is None:
+        return {"ok": False, "status": "ENGINE_NOT_IN_BUNDLE"}
+    members = engine_members()
+    missing = [member["install"] for member in members if not (folder / member["install"]).is_file()]
+    unchanged = sum(1 for member in members if (folder / member["install"]).is_file() and _sha256(folder / member["install"]) == member["sha256"])
+    executable = folder / ENGINE_EXECUTABLE
+    result: dict[str, Any] = {
+        "directory": folder.relative_to(root).as_posix(),
+        "members_expected": len(members),
+        "missing": missing,
+        "byte_identical_to_pin": unchanged,
+        "executable_bit": os.access(executable, os.X_OK),
+        "licence_file": any(member["install"].startswith("LICENSE") and (folder / member["install"]).is_file() for member in members),
+    }
+    if run:
+        archs = _run(["lipo", "-archs", str(executable)], check=False).stdout.split()
+        version = _run([str(executable), "--version"], check=False)
+        result["archs"] = archs
+        result["version_run"] = {"returncode": version.returncode, "output": (version.stdout + version.stderr).strip()[-500:]}
+        result["ok"] = not missing and result["executable_bit"] and "arm64" in archs and version.returncode == 0
+    else:
+        result["ok"] = not missing and result["executable_bit"]
+    result["status"] = "ENGINE_BUNDLED" if result["ok"] else "ENGINE_BUNDLE_INCOMPLETE"
+    return result
+
+
 # --- verification steps (macOS)
 
 
@@ -219,6 +335,8 @@ def main() -> int:
     parser.add_argument("--build-frontend", action="store_true", help="Run npm ci && npm run build first.")
     parser.add_argument("--allow-dirty", action="store_true", help="Build from a modified tree (recorded in the receipt).")
     parser.add_argument("--structural", action="store_true", help="Non-macOS: build and smoke the onedir tree only.")
+    parser.add_argument("--engine-archive", type=Path, help="Use this local copy of the pinned engine archive instead of downloading it.")
+    parser.add_argument("--no-engine", action="store_true", help="Build without the built-in model engine (recorded in the receipt).")
     args = parser.parse_args()
 
     on_macos = sys.platform == "darwin"
@@ -273,6 +391,12 @@ def main() -> int:
     )
     work = output / "pyinstaller"
     icon = build_icns(output)
+    if not on_macos:
+        engine: dict[str, Any] = {"ok": False, "staged": False, "status": "ENGINE_SKIPPED_STRUCTURAL_BUILD"}
+    elif args.no_engine:
+        engine = {"ok": False, "staged": False, "status": "ENGINE_SKIPPED_BY_OPTION"}
+    else:
+        engine = stage_engine(output / "engine" / "bin", archive=args.engine_archive)
     env = dict(os.environ)
     env.update(
         {
@@ -282,6 +406,7 @@ def main() -> int:
             "MUCARO_APP_MINIMUM_OS": MINIMUM_OS,
             "MUCARO_APP_ICON": str(icon) if icon else "",
             "MUCARO_BUILD_IDENTITY_FILE": str(build_identity),
+            "MUCARO_ENGINE_BUNDLE_DIR": engine["directory"] if engine["staged"] else "",
         }
     )
     started = datetime.now(UTC)
@@ -313,6 +438,11 @@ def main() -> int:
             "build_identity_sha256": _sha256(build_identity),
         },
         "signing": {"identity": "ad-hoc", "developer_id": False, "notarized": False, "stapled": False, "blocker": "BLK-SIGN-001"},
+        "engine": {
+            **engine,
+            "manifest_sha256": _sha256(ENGINE_MANIFEST),
+            "note": "The bundled engine is recorded, not gating: it is unverified on Apple Silicon until this build's bundled_engine check passes (SD-014).",
+        },
     }
     if on_macos:
         built = work / "dist" / f"{APP_NAME}.app"
@@ -320,15 +450,17 @@ def main() -> int:
         if app.exists():
             shutil.rmtree(app)
         _run(["ditto", str(built), str(app)])
+        make_engine_executable(app)
         # Seal the finished bundle as a whole (PyInstaller signs its parts ad-hoc).
         _run(["codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", str(app)])
         checks = verify_app(app, version=version, build_number=build_number, head=head)
         checks["smoke"] = smoke(app / "Contents" / "MacOS" / APP_NAME)
+        checks["bundled_engine"] = verify_bundled_engine(app, run=True) if engine["staged"] else {"ok": False, "status": engine["status"]}
         rows = tree_manifest(app)
         archive = output / f"Mucaro-AI-{version}-{build_number}-macos-arm64.zip"
         _run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(archive)])
         receipt["artifact"] = {"app": str(app), "zip": str(archive), "zip_sha256": _sha256(archive), "zip_bytes": archive.stat().st_size}
-        blocking = [name for name, check in checks.items() if name != "gatekeeper" and not _check_ok(check)]
+        blocking = [name for name, check in checks.items() if name not in NON_BLOCKING_CHECKS and not _check_ok(check)]
         receipt["status"] = "MACOS_APP_BUILD_OK" if not blocking else "MACOS_APP_BUILD_FAILED"
     else:
         tree = work / "dist" / APP_NAME
@@ -342,6 +474,7 @@ def main() -> int:
         receipt["artifact"] = {"onedir": str(tree), "distributable": False}
     receipt["checks"] = checks
     receipt["blocking_checks"] = blocking
+    receipt["non_blocking_failures"] = sorted(name for name, check in checks.items() if name in NON_BLOCKING_CHECKS and not _check_ok(check))
     receipt["bundle"] = {"files": len(rows), "tree_sha256": tree_digest(rows), "bytes": sum(int(row.get("bytes", 0)) for row in rows)}
     (output / "bundle_manifest.json").write_text(json.dumps({"schema_version": SCHEMA_VERSION, "head_sha": head, "files": rows}, indent=2) + "\n", encoding="utf-8")
     (output / "build_receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
