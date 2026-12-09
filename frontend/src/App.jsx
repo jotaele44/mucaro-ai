@@ -270,7 +270,7 @@ export function App() {
         onOpenConversation={openConversation}
         onNewChat={() => openConversation(null)}
       />
-      <main id="main" className="main" tabIndex={-1}>
+      <main id="main" className="main" tabIndex={-1} inert={sidebar.overlay}>
         <div className="mobile-bar">
           <button
             type="button"

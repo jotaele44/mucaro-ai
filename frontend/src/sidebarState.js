@@ -99,7 +99,9 @@ export function useSidebar() {
   const swipe = useMemo(() => ({
     onTouchStart: (event) => {
       const point = event.touches[0];
-      touch.current = point ? { x: point.clientX, y: point.clientY } : null;
+      // A drag that starts on the opacity slider (or another field) adjusts it; it never dismisses.
+      const field = event.target?.closest?.('input, select, textarea, [role="slider"]');
+      touch.current = point && !field ? { x: point.clientX, y: point.clientY } : null;
     },
     onTouchEnd: (event) => {
       const start = touch.current;
