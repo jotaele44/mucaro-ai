@@ -144,6 +144,23 @@ A message that matches none of your sources is still answered by the chat's mode
 marked **No sources used**; it is never presented as a cited answer. `mucaro ask` and
 `POST /ask` stay strict and return `ERROR_NO_RETRIEVAL_CONTEXT`.
 
+**Files and images in a message.** The **+** button in the composer (or paste and drop) attaches up
+to 10 files to a message: text, Markdown, CSV, JSON, PDF and images. They are stored with the chat
+on this computer and sent to the chat's model with that message only, as data, never as
+instructions. Images are sent only when the chat's model setting says **This model can read
+images**; otherwise the reply says the image was not sent. A file longer than the model's context
+is cut and the reply says so. Attachments are not library sources: a reply that rests on them alone
+is marked **Based on the attached files** and is not cited.
+
+**Voice input.** The microphone button in the composer records a message and sends the recording
+to a speech-to-text server you choose in **Settings → Voice input**: any server with an
+OpenAI-compatible `/audio/transcriptions` endpoint, such as a local Whisper server. The text is
+placed in the message box for you to check; it is never sent on its own. Recordings are not stored,
+and a recording stops after five minutes. A server on this computer is used freely; a server on
+another computer receives your recordings, so it needs **Allow a server on another computer** and
+`MUCARO_AI_LIVE_MODE=1`. Browsers allow the microphone only on `localhost` or an `https` address,
+so on a phone voice input needs phone access over TLS.
+
 Copy `.env.example` to `.env` and fill only what you need. `scripts/launch_app.py`
 and `scripts/dev_start.py` load `.env` automatically (shell-exported values win);
 when running `uvicorn` or `mucaro serve` directly, export the variables in your
@@ -155,6 +172,7 @@ shell instead.
 - `MUCARO_AI_MODEL`: model name for live mode.
 - `MUCARO_AI_LOCAL_MODEL_URL`, `MUCARO_AI_LOCAL_MODEL`: defaults for a model served on this computer through an OpenAI-compatible API (Ollama, LM Studio, llama.cpp). Default URL is `http://127.0.0.1:11434/v1`; with no model named, the first model the server lists is used.
 - `MUCARO_AI_REMOTE_MODEL_URL`, `MUCARO_AI_REMOTE_MODEL`, `MUCARO_AI_REMOTE_MODEL_API_KEY`: defaults for an OpenAI-compatible server on another machine (vLLM, a remote Ollama, a hosted open-model endpoint). Content is sent there only for chats that allow it.
+- `MUCARO_AI_SPEECH_URL`, `MUCARO_AI_SPEECH_MODEL`, `MUCARO_AI_SPEECH_API_KEY`: defaults for the voice-input speech-to-text server (OpenAI-compatible `/audio/transcriptions`). The model defaults to `whisper-1`. Settings saved in the app win.
 - `MUCARO_AI_MODEL_EFFORT`: how much the live Anthropic model thinks before it answers: `low` (default, fastest first word), `medium`, `high`, `xhigh`, `max`, or `default` to leave it to the model. It is sent only to models that accept it.
 - `MUCARO_AI_MAX_UPLOAD_BYTES`: API upload limit. Default is 25 MB.
 - `MUCARO_AI_SQLITE_WAL=0`: keep SQLite's rollback journal instead of WAL (the default), for example when the data directory is on a network share.

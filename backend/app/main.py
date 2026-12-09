@@ -6,11 +6,13 @@ import re
 import sqlite3
 from pathlib import Path, PurePath
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .attachments import MAX_PDF_BYTES, AttachmentError, attachment_file, list_attachments, save_attachment
 from .auth import (
     auth_status,
     browser_request_refusal,
@@ -101,6 +103,7 @@ from .github_pull_requests import REPO_PATTERN as GITHUB_REPO_PATTERN
 from .governance_audit import list_governance_events
 from .permission_leases import verify_permission_lease_audit_chain
 from .model_settings import ModelSettingsError, public_model_settings, save_model_settings
+from .transcription import MAX_AUDIO_BYTES, TranscriptionError, speech_status, transcribe
 from .multimodal import MULTIMODAL_SUFFIXES
 from .offline import build_offline_manifest
 from .memory import (
@@ -959,6 +962,24 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             raise api_error(exc.status, exc.detail) from exc
         return {"status": "MODEL_SETTINGS_SAVED", "settings": saved, "providers": list_model_providers(cfg)}
 
+    @app.get("/speech")
+    def speech() -> dict:
+        return {"status": "SPEECH_STATUS_OK", **speech_status(cfg)}
+
+    @app.post("/transcribe")
+    async def transcribe_audio(
+        audio: UploadFile = File(...),
+        language: str | None = Form(default=None),
+        _auth: dict = Depends(require_auth),
+    ) -> dict:
+        data = await read_limited_upload(audio, MAX_AUDIO_BYTES)
+        try:
+            # The request to the speech server blocks, so it runs off the event loop.
+            result = await run_in_threadpool(transcribe, data, audio.content_type, language=language, cfg=cfg)
+        except TranscriptionError as exc:
+            raise api_error(exc.status, exc.detail, status_code=exc.http_status) from exc
+        return {"status": "TRANSCRIBED", **result}
+
     @app.post("/models/probe")
     def probe_models(req: ModelProbeRequest, _auth: dict = Depends(require_auth)) -> dict:
         try:
@@ -987,10 +1008,47 @@ def create_app(cfg: Settings = settings) -> FastAPI:
                 idempotency_key=req.idempotency_key,
                 interrupt=req.interrupt,
                 dismiss_pending_question=req.dismiss_pending_question,
+                attachment_ids=req.attachment_ids,
                 cfg=cfg,
             )
         except RunError as exc:
             raise run_error(exc) from exc
+
+    @app.get("/conversations/{conversation_id}/attachments")
+    def conversation_attachments(conversation_id: str) -> dict:
+        try:
+            return {"status": "ATTACHMENTS_OK", "attachments": list_attachments(conversation_id, cfg)}
+        except AttachmentError as exc:
+            raise api_error(exc.status, exc.detail) from exc
+
+    @app.post("/conversations/{conversation_id}/attachments")
+    async def upload_attachment(conversation_id: str, upload: UploadFile = File(...), _auth: dict = Depends(require_auth)) -> dict:
+        """Store one file for this chat. It is sent to a model only when a message names it."""
+        if get_conversation(conversation_id, cfg) is None:
+            raise api_error("ERROR_CONVERSATION_NOT_FOUND", "Conversation not found.", status_code=404)
+        content = await read_limited_upload(upload, MAX_PDF_BYTES)
+        try:
+            meta = save_attachment(conversation_id, upload.filename, content, cfg)
+        except AttachmentError as exc:
+            too_large = exc.status == "ERROR_ATTACHMENT_TOO_LARGE"
+            raise api_error(exc.status, exc.detail, status_code=413 if too_large else 400) from exc
+        return {"status": "ATTACHMENT_SAVED", "attachment": meta}
+
+    @app.get("/conversations/{conversation_id}/attachments/{attachment_id}")
+    def attachment_content(conversation_id: str, attachment_id: str) -> Response:
+        """The stored bytes of an image attachment, for its thumbnail. Other kinds are not served back."""
+        try:
+            path, meta = attachment_file(conversation_id, attachment_id, cfg)
+        except AttachmentError as exc:
+            raise api_error(exc.status, exc.detail, status_code=404) from exc
+        if meta["kind"] != "image":
+            raise api_error("ERROR_ATTACHMENT_NOT_PREVIEWABLE", "Only image attachments have a preview.", status_code=404)
+        return Response(
+            content=path.read_bytes(),
+            media_type=meta["media_type"],
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600",
+                     "Content-Security-Policy": "default-src 'none'; sandbox"},
+        )
 
     @app.patch("/conversations/{conversation_id}/messages/{message_key}")
     def edit_message(
