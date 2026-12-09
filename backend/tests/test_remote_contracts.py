@@ -49,8 +49,12 @@ def _assert_same_contracts_as_local(trace: dict, cfg) -> None:
 
 
 @pytest.fixture()
-def remote_server(local_server, workspace):  # noqa: F811
+def remote_server(local_server, workspace, monkeypatch):  # noqa: F811
     """The fake OpenAI-compatible server, configured as the remote provider."""
+    # The remote provider uses the system proxy like any network client (local_server sets a dead one to prove the
+    # local provider bypasses it); this fake remote server is on loopback, so exempt loopback as a real setup would.
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     url = f"http://127.0.0.1:{local_server.server_address[1]}/v1"
     model_settings.save_model_settings({"remote": {"base_url": url, "model": MODEL}}, workspace)
     model_router._PROBE_CACHE.clear()
