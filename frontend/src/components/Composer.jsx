@@ -107,6 +107,7 @@ function VoiceButton({ disabled, onText, onNote }) {
   const [state, setState] = useState("idle"); // idle | starting | recording | working
   const [elapsed, setElapsed] = useState(0);
   const live = useRef(null);
+  const mounted = useRef(true);
 
   function release() {
     const current = live.current;
@@ -119,6 +120,7 @@ function VoiceButton({ disabled, onText, onNote }) {
 
   useEffect(
     () => () => {
+      mounted.current = false;
       const current = live.current;
       if (current) {
         current.discard = true;
@@ -168,6 +170,11 @@ function VoiceButton({ disabled, onText, onNote }) {
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mounted.current) {
+        // The message box went away while the browser was asking for the microphone.
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
     } catch (err) {
       onNote(err?.name === "NotAllowedError" ? "The browser was not allowed to use the microphone." : "No microphone could be opened.");
       setState("idle");
