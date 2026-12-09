@@ -278,7 +278,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
     if (node) stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
   }
 
-  async function send(prompt, modeOverride = null, suppliedIdempotencyKey = null) {
+  async function send(prompt, modeOverride = null, suppliedIdempotencyKey = null, files = []) {
     setError(null);
     try {
       let id = conversationId;
@@ -291,8 +291,11 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
           setDraftRepo(null);
         }
       }
+      // Files go up first; a refused file stops here, before anything is sent to a model.
+      const attachmentIds = [];
+      for (const file of files) attachmentIds.push((await api.uploadAttachment(id, file)).attachment.attachment_id);
       const key = suppliedIdempotencyKey || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() } });
+      const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, attachment_ids: attachmentIds, options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() } });
       // Switch to a new conversation only after its first run exists, so the reload sees and follows it.
       if (creating) onConversationCreated(id);
       else {
@@ -522,7 +525,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         modes={modes}
         mode={mode}
         onModeChange={setMode}
-        onSend={send}
+        onSend={(prompt, files) => send(prompt, null, null, files)}
         onStop={stop}
         activeRun={Boolean(activeRun)}
         queued={queued}

@@ -48,7 +48,8 @@ from .error_categories import classify_error
 from .execution_records import build_run_manifest
 from . import agent_loop
 from .narration_check import NARRATION_WARNING, narration_conflicts
-from .model_router import MODEL_PROVIDER_SPECS, ModelProviderError, generate_turn, supports_tool_calls
+from .attachments import MAX_ATTACHMENTS_PER_MESSAGE, AttachmentError, get_attachment, model_blocks, reference_block
+from .model_router import MODEL_PROVIDER_SPECS, ModelProviderError, context_tokens_for, generate_turn, supports_tool_calls
 from .model_routing_policy import ModelRoutingError, plan_model_route
 from .next_vector import STATUS_ABSENT as NEXT_VECTOR_ABSENT
 from .next_vector import STATUS_ECHO as NEXT_VECTOR_ECHO
@@ -455,6 +456,7 @@ def submit_message(
     interrupt: bool = False,
     dismiss_pending_question: bool = False,
     require_idle: bool = False,
+    attachment_ids: list[str] | None = None,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
     ensure_db(cfg.sqlite_path)
@@ -467,6 +469,17 @@ def submit_message(
         raise RunError("ERROR_RUN_MODE_INVALID", f"Mode must be one of {sorted(MODES)}.")
     if get_conversation(conversation_id, cfg) is None:
         raise RunError("ERROR_CONVERSATION_NOT_FOUND", conversation_id)
+    wanted = list(dict.fromkeys(attachment_ids or []))
+    if len(wanted) > MAX_ATTACHMENTS_PER_MESSAGE:
+        raise RunError("ERROR_ATTACHMENT_LIMIT", f"A message can carry up to {MAX_ATTACHMENTS_PER_MESSAGE} files.")
+    carried: list[dict[str, Any]] = []
+    for attachment_id in wanted:
+        # Only files uploaded to this conversation can be attached; an id from another chat is not found.
+        try:
+            meta = get_attachment(conversation_id, str(attachment_id), cfg)
+        except (AttachmentError, OSError, ValueError) as exc:
+            raise RunError("ERROR_ATTACHMENT_NOT_FOUND", f"Attachment not found: {attachment_id}") from exc
+        carried.append({key: meta[key] for key in ("attachment_id", "name", "kind", "media_type", "bytes")})
     if dismiss_pending_question:
         pending = get_pending_interaction(conversation_id, cfg)
         if pending is not None:
@@ -509,6 +522,8 @@ def submit_message(
             "round": 1,
             "cancel_requested": False,
         }
+        if carried:
+            body["attachments"] = carried
         body["run_manifest"] = _project_run_manifest({**body, "state": "QUEUED"})
         conn.execute(
             "INSERT INTO work_runs (run_id, conversation_id, queue_seq, state, idempotency_key, version, payload_json) VALUES (?, ?, ?, 'QUEUED', ?, 1, ?)",
@@ -798,7 +813,7 @@ def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
     run_id = run["run_id"]
     options = run.get("options", {})
     commands, question, unknown = _parse_prompt(run["prompt"])
-    _emit_only(run_id, cfg, "run_started", {"mode": run["mode"], "prompt": run["prompt"]})
+    _emit_only(run_id, cfg, "run_started", {"mode": run["mode"], "prompt": run["prompt"], "attachments": run.get("attachments") or []})
     try:
         route = plan_model_route(
             task_type="cited_qa",
@@ -1047,6 +1062,25 @@ def _bind_cloned_repository(run: dict[str, Any], call: dict[str, Any], cfg: Sett
     _emit_only(run["run_id"], cfg, "warning", {"status": "NOTE_CHAT_BOUND_TO_CLONED_REPOSITORY", "detail": str(result["repo_root"])})
 
 
+def _run_attachments(run: dict[str, Any], cfg: Settings) -> dict[str, Any] | None:
+    """Model blocks for the files this message carries, sized to the chat model's context. None when there are none."""
+    carried = run.get("attachments") or []
+    if not carried:
+        return None
+    options = run.get("options") or {}
+    try:
+        tokens = context_tokens_for(options.get("model_provider"), cfg)
+    except ModelProviderError:
+        tokens = 8192
+    # Roughly three characters a token, leaving room for sources, history, tools and the answer.
+    budget = max(4000, min(400_000, tokens * 3 - 9000))
+    try:
+        return model_blocks(run["conversation_id"], [row["attachment_id"] for row in carried], cfg,
+                            vision=bool(options.get("vision")), text_budget_chars=budget)
+    except AttachmentError as exc:
+        raise RunError(exc.status, exc.detail) from exc
+
+
 def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     """One agent step: fold finished tool results in, ask the model, and turn its proposals into governed calls.
 
@@ -1123,6 +1157,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
         transcript=transcript,
         budget_exhausted=exhausted,
         repo=repo,
+        attachments=_run_attachments(run, cfg),
     )
     try:
         turn = generate_turn(
@@ -1239,6 +1274,7 @@ def _phase_answer(run: dict[str, Any], cfg: Settings) -> None:
             # Chat replies even when no source matches; the turn is then marked as using no sources.
             allow_ungrounded=True,
             answer_override=(run.get("agent") or {}).get("final"),
+            attachments=_run_attachments(run, cfg),
         )
     except (ModelProviderError, ModelRoutingError, ValueError) as exc:
         status = getattr(exc, "status", None) or str(exc)
@@ -1346,6 +1382,8 @@ def _complete(
     now = utc_now()
     user_turn = {"turn_id": stable_id("turn", run["conversation_id"], "user", run_id, length=12), "role": "user",
                  "content": run["prompt"], "created_at": run["created_at"], "status": "USER_MESSAGE", "work_run_id": run_id}
+    if run.get("attachments"):
+        user_turn["attachments"] = [reference_block(row) for row in run["attachments"]]
     if answer_trace is not None:
         assistant_turn = {
             "turn_id": stable_id("turn", run["conversation_id"], "assistant", run_id, length=12),

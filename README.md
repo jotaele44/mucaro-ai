@@ -144,6 +144,14 @@ A message that matches none of your sources is still answered by the chat's mode
 marked **No sources used**; it is never presented as a cited answer. `mucaro ask` and
 `POST /ask` stay strict and return `ERROR_NO_RETRIEVAL_CONTEXT`.
 
+**Files and images in a message.** The **+** button in the composer (or paste and drop) attaches up
+to 10 files to a message: text, Markdown, CSV, JSON, PDF and images. They are stored with the chat
+on this computer and sent to the chat's model with that message only, as data, never as
+instructions. Images are sent only when the chat's model setting says **This model can read
+images**; otherwise the reply says the image was not sent. A file longer than the model's context
+is cut and the reply says so. Attachments are not library sources: a reply that rests on them alone
+is marked **Based on the attached files** and is not cited.
+
 Copy `.env.example` to `.env` and fill only what you need. `scripts/launch_app.py`
 and `scripts/dev_start.py` load `.env` automatically (shell-exported values win);
 when running `uvicorn` or `mucaro serve` directly, export the variables in your

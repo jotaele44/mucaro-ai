@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { dataUrlOf } from "../api.js";
 
 const MODE_LABEL = { plan: "Plan", ask: "Ask first", auto: "Auto (local read-only)" };
 
@@ -53,6 +54,40 @@ function QueuedItem({ run, onCancel, onEdit }) {
   );
 }
 
+// What the service accepts as an attachment; it checks the bytes itself, so this only guides the file picker.
+const ATTACH_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,application/pdf,.txt,.md,.csv,.json,.html,.docx,.eml,.py,.js,.ts,.jsx,.tsx,.css,.sql,.yaml,.yml,.toml,.xml,.sh,.log";
+const MAX_FILES = 10;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
+
+function fileSize(bytes) {
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** A file waiting to be sent: a small picture for images, a name and size for everything else. */
+function PendingFile({ file, onRemove }) {
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (!file.type.startsWith("image/")) return undefined;
+    let gone = false;
+    // A data URL, not a blob: URL, because the page's content policy allows images only from itself and data:.
+    dataUrlOf(file).then((url) => !gone && setPreview(url)).catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [file]);
+  return (
+    <li className="attachment-chip">
+      {preview ? <img src={preview} alt="" className="attachment-thumb" /> : <span className="attachment-kind" aria-hidden="true">{(file.name.split(".").pop() || "file").slice(0, 4)}</span>}
+      <span className="attachment-name">{file.name}</span>
+      <span className="muted small">{fileSize(file.size)}</span>
+      <button type="button" className="icon-button" onClick={onRemove} aria-label={`Remove ${file.name}`}>
+        ×
+      </button>
+    </li>
+  );
+}
+
 export function Composer({ conversationId, modes, mode, onModeChange, onSend, onStop, activeRun, queued, onCancelQueued, onEditQueued, disabled }) {
   const storageKey = `mucaro.draft.${conversationId || "new"}`;
   const [text, setText] = useState(() => {
@@ -64,7 +99,35 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
   });
   const [menuOpen, setMenuOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [fileNote, setFileNote] = useState(null);
   const area = useRef(null);
+  const picker = useRef(null);
+
+  // Files belong to the message being written in this conversation, not to the next one opened.
+  useEffect(() => {
+    setFiles([]);
+    setFileNote(null);
+  }, [storageKey]);
+
+  function addFiles(list) {
+    const incoming = Array.from(list || []);
+    if (!incoming.length) return;
+    const refused = [];
+    const accepted = [];
+    for (const file of incoming) {
+      const limit = file.type.startsWith("image/") ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
+      if (file.size === 0) refused.push(`${file.name} is empty`);
+      else if (file.size > limit) refused.push(`${file.name} is larger than ${fileSize(limit)}`);
+      else accepted.push(file);
+    }
+    setFiles((current) => {
+      const merged = [...current, ...accepted];
+      if (merged.length > MAX_FILES) refused.push(`a message can carry up to ${MAX_FILES} files`);
+      setFileNote(refused.length ? `Not attached: ${refused.join("; ")}.` : null);
+      return merged.slice(0, MAX_FILES);
+    });
+  }
 
   useEffect(() => {
     try {
@@ -91,12 +154,15 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
   }, [text]);
 
   async function send() {
-    const prompt = text.trim();
+    // A message needs words; with only files attached, say so plainly for the reader of the transcript.
+    const prompt = text.trim() || (files.length ? `See the attached file${files.length === 1 ? "" : "s"}.` : "");
     if (!prompt || sending || disabled) return;
     setSending(true);
     try {
-      await onSend(prompt);
+      await onSend(prompt, files);
       setText("");
+      setFiles([]);
+      setFileNote(null);
     } finally {
       setSending(false);
       area.current?.focus();
@@ -116,7 +182,7 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
   }
 
   const touch = touchKeyboard();
-  const empty = !text.trim();
+  const empty = !text.trim() && !files.length;
   return (
     <div className="composer">
       {queued.length > 0 && (
@@ -126,7 +192,25 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
           ))}
         </ul>
       )}
-      <div className="composer-box">
+      <div
+        className="composer-box"
+        onDragOver={(event) => {
+          if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer?.files?.length) return;
+          event.preventDefault();
+          addFiles(event.dataTransfer.files);
+        }}
+      >
+        {files.length > 0 && (
+          <ul className="attachment-list" aria-label="Files attached to this message">
+            {files.map((file, index) => (
+              <PendingFile key={`${file.name}-${file.size}-${index}`} file={file} onRemove={() => setFiles((current) => current.filter((_, at) => at !== index))} />
+            ))}
+          </ul>
+        )}
+        {fileNote && <p className="error-text small" role="alert">{fileNote}</p>}
         <label htmlFor="composer-input" className="sr-only">
           Message Mucaro
         </label>
@@ -139,9 +223,32 @@ export function Composer({ conversationId, modes, mode, onModeChange, onSend, on
           enterKeyHint={touch ? "enter" : "send"}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            // A pasted picture is attached; pasted text is left to the browser.
+            const pasted = Array.from(event.clipboardData?.files || []);
+            if (!pasted.length) return;
+            event.preventDefault();
+            addFiles(pasted);
+          }}
           disabled={disabled}
         />
         <div className="composer-controls">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            accept={ATTACH_ACCEPT}
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => {
+              addFiles(event.target.files);
+              event.target.value = ""; // the same file can be chosen again after removing it
+            }}
+          />
+          <button type="button" className="icon-button attach-button" onClick={() => picker.current?.click()} disabled={disabled || files.length >= MAX_FILES} aria-label="Attach files">
+            +
+          </button>
           <div className="mode-picker">
             <button type="button" className="mode-chip" aria-haspopup="listbox" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
               Mode: {MODE_LABEL[mode] || mode}

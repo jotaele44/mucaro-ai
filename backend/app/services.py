@@ -45,6 +45,7 @@ def answer_question(
     failover_policy: FailoverPolicy | None = None,
     allow_ungrounded: bool = False,
     answer_override: dict[str, Any] | None = None,
+    attachments: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Answer from local sources.
 
@@ -208,6 +209,7 @@ def answer_question(
                 on_text_delta=stream_callback,
                 cfg=cfg,
                 **({"ungrounded": True} if ungrounded else {}),
+                **({"attachments": attachments} if attachments else {}),
             )
         except ModelProviderError as exc:
             # Once text reaches the caller, another attempt would duplicate user-visible output.
@@ -318,6 +320,10 @@ def answer_question(
         },
         "created_at": utc_now(),
     }
+    if attachments and attachments.get("attachments"):
+        # What the message carried. Attachments are context, never evidence (see citations.validate_citations).
+        answer_trace["attachment_ids"] = [row["attachment_id"] for row in attachments["attachments"]]
+        answer_trace["validation_flags"] = sorted(set(answer_trace["validation_flags"]) | set(attachments.get("flags") or []))
     if answer_override is not None:
         answer_trace["prompt_template_id"] = "agent_tools_v1"
         answer_trace["agent"] = answer_override.get("agent") or {}
