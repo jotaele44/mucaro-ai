@@ -3135,7 +3135,12 @@
         "backend/app/model_scheduler.py",
         "backend/app/model_router.py",
         "backend/app/engine_cli.py",
+        "backend/app/engine_source.py",
+        "packaging/engine/llama-cpp.json",
+        "scripts/certify_model_engine.py",
+        "scripts/build_macos_app.py",
         "backend/tests/test_model_engine.py",
+        "backend/tests/test_engine_source.py",
         "backend/tests/fake_llama_server.py"
       ],
       "dependencies": [],
@@ -3146,7 +3151,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented and tested against a scripted stand-in for llama-server on Linux. Not done: the engine executable is not bundled (Phase 5), and no run against a real llama-server with a real model has been made (Phase 9), so no gate or evidence is claimed."
+      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented. The engine build is pinned (packaging/engine/llama-cpp.json) and scripts/certify_model_engine.py runs the real pinned llama-server with a real tiny model on Linux x86-64 CPU (workflow engine-live-cert.yml). The macOS build stages the pinned engine into the app under runtime/bin and records a bundled_engine check that does not gate the build. Not done: no run of the bundled engine inside the packaged app on Apple Silicon, no Metal run, no run with a model of useful size, so no gate or evidence is claimed and the state stays OPEN."
     },
     {
       "requirement_id": "SD-015",
