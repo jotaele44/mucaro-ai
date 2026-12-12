@@ -10,7 +10,7 @@
     "test:next-vectors": "node --test tests/nextVectorOptions.test.mjs tests/threadActivity.test.mjs tests/resultViews.test.mjs tests/notifications.test.mjs"
   },
   "dependencies": {
-    "@vitejs/plugin-react": "5.1.2",
+    "@vitejs/plugin-react": "6.3.1",
     "vite": "7.3.7",
     "react": "19.3.1",
     "react-dom": "19.3.1"
