@@ -13,6 +13,8 @@ import { WorkbenchWorkspace } from "./components/workspaces/WorkbenchWorkspace.j
 import { ArtifactsWorkspace } from "./components/workspaces/ArtifactsWorkspace.jsx";
 import { CodeWorkspace, GisWorkspace, OcrWorkspace } from "./components/workspaces/SpecializedWorkspaces.jsx";
 import { useOnline } from "./online.js";
+import { Sidebar, Icon } from "./components/Sidebar.jsx";
+import { useSidebar } from "./sidebarState.js";
 
 const WORKSPACES = [
   { id: "chat", label: "Chat" },
@@ -60,7 +62,7 @@ export function App() {
   const [seen, setSeen] = useState(() => stored("mucaro.seenResults", null));
   const [activeId, setActiveId] = useState(() => stored("mucaro.activeConversation", null));
   const [filter, setFilter] = useState("");
-  const [navOpen, setNavOpen] = useState(false);
+  const sidebar = useSidebar();
   const [tasksOpen, setTasksOpen] = useState(false);
   const [modes, setModes] = useState(null);
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...stored("mucaro.options", {}) }));
@@ -251,82 +253,52 @@ export function App() {
   function openConversation(id) {
     setActiveId(id);
     setView("chat");
-    setNavOpen(false);
+    sidebar.closeOnMobile();
   }
   openRef.current = openConversation;
 
   const visible = conversations.filter((row) => row.title.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className={`app ${navOpen ? "nav-open" : ""}`}>
+    <div className="app" data-sidebar={sidebar.open ? "open" : "closed"} data-instant={sidebar.instant ? "true" : undefined} style={{ "--sidebar-opacity": sidebar.opacity }}>
       <a className="skip-link" href="#main">Skip to content</a>
-      <nav className="sidebar" aria-label="Primary" inert={health.state === "locked"}>
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">M</span>
-          <span>Mucaro</span>
-        </div>
-        <button type="button" className="primary-button wide" onClick={() => openConversation(null)}>
-          New chat
-        </button>
-        <ul className="workspace-nav">
-          {WORKSPACES.map((workspace) => (
-            <li key={workspace.id}>
-              <button
-                type="button"
-                aria-current={view === workspace.id ? "page" : undefined}
-                onClick={() => {
-                  setView(workspace.id);
-                  setNavOpen(false);
-                }}
-              >
-                {workspace.label}
-              </button>
-            </li>
-          ))}
-          <li>
-            <button type="button" onClick={() => { setTasksOpen(true); setNavOpen(false); }}>Background tasks</button>
-          </li>
-        </ul>
-        <div className="conversation-section">
-          <label className="field compact">
-            <span className="sr-only">Filter conversations</span>
-            <input type="search" placeholder="Filter conversations" value={filter} onChange={(event) => setFilter(event.target.value)} />
-          </label>
-          <ul className="conversation-list" aria-label="Conversations">
-            {visible.map((row) => {
-              const marker = seen ? threadMarker(row, seen) : null;
-              return (
-                <li key={row.conversation_id}>
-                  <button type="button" aria-current={row.conversation_id === activeId && view === "chat" ? "true" : undefined} onClick={() => openConversation(row.conversation_id)}>
-                    <span className="conversation-title">{row.title}</span>
-                    <span className="conversation-meta muted small">
-                      <span>{row.turn_count} turns</span>
-                      {marker && (
-                        <span className={`thread-marker thread-${marker.kind}`}>
-                          <span className="thread-dot" aria-hidden="true" />
-                          {marker.label}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-            {!visible.length && <li className="muted small pad">{conversations.length ? "No matches." : "No conversations yet."}</li>}
-          </ul>
-        </div>
-      </nav>
-      <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
-      <main id="main" className="main" tabIndex={-1}>
+      <Sidebar
+        id="app-sidebar"
+        sidebar={sidebar}
+        locked={health.state === "locked"}
+        workspaces={WORKSPACES}
+        view={view}
+        onSelectWorkspace={(id) => {
+          setView(id);
+          sidebar.closeOnMobile();
+        }}
+        onOpenTasks={() => {
+          setTasksOpen(true);
+          sidebar.closeOnMobile();
+        }}
+        filter={filter}
+        onFilter={setFilter}
+        conversations={visible}
+        totalConversations={conversations.length}
+        activeId={activeId}
+        seen={seen}
+        threadMarker={threadMarker}
+        onOpenConversation={openConversation}
+        onNewChat={() => openConversation(null)}
+      />
+      <main id="main" className="main" tabIndex={-1} inert={sidebar.overlay}>
         <div className="mobile-bar">
           <button
             type="button"
             className="icon-button nav-toggle"
-            aria-label="Open navigation"
+            ref={sidebar.toggleRef}
+            aria-label={sidebar.open ? "Close navigation" : "Open navigation"}
             aria-describedby={attention ? "nav-attention" : undefined}
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen(true)}
+            aria-expanded={sidebar.open}
+            aria-controls="app-sidebar"
+            aria-keyshortcuts="Control+Backslash Meta+Backslash"
+            onClick={sidebar.toggle}
           >
-            ☰
+            <Icon name="menu" />
             {attention > 0 && <span className="thread-dot nav-dot" aria-hidden="true" />}
           </button>
           {attention > 0 && (
