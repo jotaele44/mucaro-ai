@@ -1712,3 +1712,40 @@ html {
   flex-direction: column;
   gap: 10px;
 }
+
+/* Scheduled tasks, at the top of Background tasks. */
+.scheduled {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+
+.scheduled h3,
+.runs-heading {
+  font-size: 15px;
+  margin: 8px 0;
+}
+
+.schedule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.schedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.schedule-row .field {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

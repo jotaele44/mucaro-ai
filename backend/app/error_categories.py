@@ -52,6 +52,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     ("REMOTE_MODEL", "MODEL_UNAVAILABLE"),
     ("MODEL_ROUTE", "MODEL_UNAVAILABLE"),  # no eligible model for this turn
     ("MODEL_SETTINGS", "INPUT_INVALID"),
+    ("SCHEDULE", "INPUT_INVALID"),  # scheduled tasks: a bad cadence, an unknown schedule or the schedule limit
     ("SPEECH_SERVER_NOT_SET", "INPUT_INVALID"),  # voice input needs a speech server set in Settings
     ("SPEECH_SERVER", "REMOTE_SERVICE_UNAVAILABLE"),
     ("SPEECH_RESPONSE", "REMOTE_SERVICE_UNAVAILABLE"),

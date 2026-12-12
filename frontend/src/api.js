@@ -289,6 +289,12 @@ export const api = {
       json("PATCH", { content, expected_revision: expectedRevision }),
     ),
   runEvents: (runId, after = 0) => request(`/work-runs/${runId}/events?after=${after}`),
+  // Scheduled tasks: prompts Mucaro sends to their own chat on a cadence while it is running.
+  schedules: () => request("/schedules"),
+  createSchedule: (payload) => request("/schedules", json("POST", payload)),
+  updateSchedule: (id, changes) => request(`/schedules/${encodeURIComponent(id)}`, json("PATCH", changes)),
+  deleteSchedule: (id) => request(`/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  runSchedule: (id) => request(`/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }),
   workRuns: (beforeSeq) => request(`/work-runs?limit=20${beforeSeq ? `&before_seq=${beforeSeq}` : ""}`),
   stopRun: (runId) => request(`/work-runs/${runId}/stop`, { method: "POST" }),
   editQueuedRun: (runId, prompt, expectedVersion) => request(`/work-runs/${runId}`, json("PATCH", { prompt, expected_version: expectedVersion })),

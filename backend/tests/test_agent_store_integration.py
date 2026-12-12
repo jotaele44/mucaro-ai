@@ -20,7 +20,7 @@ from backend.tests.test_api import make_settings
 def test_agent_storage_append_only_and_delete(tmp_path):
     cfg = make_settings(tmp_path)
     init_db(cfg.sqlite_path)
-    assert schema_version(cfg.sqlite_path) == SCHEMA_VERSION == 4
+    assert schema_version(cfg.sqlite_path) == SCHEMA_VERSION == 5
     payload = [{"type": "text", "text": "Original bytes"}]
     assert append_messages("conv1", [{"role": "user", "content": payload, "run_id": "run1"}], cfg) == 1
     assert append_messages("conv1", [{"role": "assistant", "content": [{"type": "text", "text": "Reply"}]}], cfg) == 1

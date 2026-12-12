@@ -71,6 +71,8 @@ from .ingestion import (
 )
 from .parser import ParseError
 from .models import (
+    ScheduleRequest,
+    ScheduleUpdate,
     ApprovalRequest,
     AskRequest,
     ConversationCreateRequest,
@@ -111,6 +113,7 @@ from .model_settings import ModelSettingsError, public_model_settings, save_mode
 from .model_engine import EngineError, engine_status, reap_registered
 from .model_scheduler import SCHEDULER as ENGINE_SCHEDULER
 from .model_store import ModelStoreError, copy_model, import_model, list_models, remove_model, show_model
+from .schedules import ScheduleError, create_schedule, delete_schedule, list_schedules, run_now, start_scheduler, update_schedule
 from .transcription import MAX_AUDIO_BYTES, TranscriptionError, speech_status, transcribe
 from .multimodal import MULTIMODAL_SUFFIXES
 from .offline import build_offline_manifest
@@ -361,6 +364,8 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     reconcile_interrupted_tool_calls(cfg)
     reconcile_runs_on_startup(cfg)
     _resume_pending_entry_decisions_at_startup(cfg)
+    if cfg.scheduler_enabled:
+        start_scheduler(cfg)
 
     def resume_for_tool_call(result: dict) -> dict:
         run_id = (result.get("tool_call") or {}).get("run_id")
@@ -1078,6 +1083,50 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     @app.get("/offline-manifest")
     def offline_manifest(offline: bool = False) -> dict:
         return build_offline_manifest(system_offline=offline, cfg=cfg)
+
+    # Scheduled tasks (Phase 4a): a prompt Mucaro sends to its own chat on a cadence, while it is running.
+    def schedule_error(exc: ScheduleError) -> HTTPException:
+        return api_error(exc.status, exc.detail, status_code=exc.http_status)
+
+    @app.get("/schedules")
+    def schedules_list(_auth: dict = Depends(require_auth)) -> dict:
+        return {"status": "SCHEDULES_OK", "schedules": list_schedules(cfg), "scheduler_running": cfg.scheduler_enabled}
+
+    @app.post("/schedules")
+    def schedules_create(req: ScheduleRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            schedule = create_schedule(
+                title=req.title, prompt=req.prompt, mode=req.mode,
+                cadence=req.cadence.model_dump(exclude_none=True), options=req.options.model_dump(), cfg=cfg,
+            )
+        except ScheduleError as exc:
+            raise schedule_error(exc) from exc
+        return {"status": "SCHEDULE_CREATED", "schedule": schedule}
+
+    @app.patch("/schedules/{schedule_id}")
+    def schedules_update(schedule_id: str, req: ScheduleUpdate, _auth: dict = Depends(require_auth)) -> dict:
+        changes = req.model_dump(exclude_none=True)
+        if req.cadence is not None:
+            changes["cadence"] = req.cadence.model_dump(exclude_none=True)
+        try:
+            schedule = update_schedule(schedule_id, changes, cfg)
+        except ScheduleError as exc:
+            raise schedule_error(exc) from exc
+        return {"status": "SCHEDULE_UPDATED", "schedule": schedule}
+
+    @app.delete("/schedules/{schedule_id}")
+    def schedules_delete(schedule_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return {"status": "SCHEDULE_DELETED", **delete_schedule(schedule_id, cfg)}
+        except ScheduleError as exc:
+            raise schedule_error(exc) from exc
+
+    @app.post("/schedules/{schedule_id}/run")
+    def schedules_run_now(schedule_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return {"status": "SCHEDULE_RUN_REQUESTED", **run_now(schedule_id, cfg)}
+        except ScheduleError as exc:
+            raise schedule_error(exc) from exc
 
     @app.get("/work-runs/modes")
     def work_run_modes() -> dict:

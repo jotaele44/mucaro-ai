@@ -3,6 +3,7 @@ import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
 import { TasksDrawer } from "./components/TasksDrawer.jsx";
 import { TokenGate } from "./components/TokenGate.jsx";
+import { IDLE_ACTIVITY_POLL_MS, notificationState, notificationsFor, showNotifications } from "./notifications.js";
 import { ACTIVITY_POLL_MS, anyBusy, applyActivity, attentionCount, reconcileSeen, threadMarker } from "./threadActivity.js";
 import { MemoryWorkspace } from "./components/workspaces/MemoryWorkspace.jsx";
 import { ProvenanceWorkspace } from "./components/workspaces/ProvenanceWorkspace.jsx";
@@ -72,6 +73,7 @@ export function App() {
   const [reconnect, setReconnect] = useState(0);
   const healthRef = useRef(health);
   const rowsRef = useRef(conversations);
+  const openRef = useRef(null); // the open-chat action, for a notification clicked later
   const polling = useRef(false);
   const offline = useRef(false);
   const online = useOnline();
@@ -91,8 +93,10 @@ export function App() {
       const payload = await api.conversations();
       setConversations(payload.conversations || []);
       setListLoaded(true);
+      return payload.conversations || [];
     } catch {
       /* surfaced by the health banner */
+      return null;
     }
   }, []);
 
@@ -102,10 +106,18 @@ export function App() {
   const pollActivity = useCallback(async () => {
     try {
       const payload = await api.conversationActivity();
-      const stale = applyActivity(rowsRef.current, payload.activity).stale;
+      const before = rowsRef.current;
+      const stale = applyActivity(before, payload.activity).stale;
       // Applied to whatever the list is by then, so a list reloaded meanwhile is not replaced by an older one.
       setConversations((current) => applyActivity(current, payload.activity).rows);
-      if (stale) loadConversations();
+      const listed = stale ? await loadConversations() : null;
+      // Only a tab in the background announces: the open tab already shows the change in the list. The change is
+      // measured against the rows from before this poll; a chat new to this tab (a scheduled run) is named from
+      // the reloaded list.
+      if (document.hidden) {
+        const titles = Object.fromEntries((listed || []).map((row) => [row.conversation_id, row.title]));
+        showNotifications(notificationsFor(before, payload.activity, titles), (id) => openRef.current?.(id));
+      }
     } catch {
       /* surfaced by the health banner */
     }
@@ -223,11 +235,13 @@ export function App() {
 
   const busy = anyBusy(conversations);
   const serviceUp = health.state === "ok" && !health.offline;
+  // Quickly while a chat is busy, slowly otherwise so a scheduled run is noticed when it starts. A hidden tab
+  // keeps reading only when notifications are on.
   useEffect(() => {
-    if (!busy || !serviceUp) return undefined;
+    if (!serviceUp) return undefined;
     const timer = window.setInterval(() => {
-      if (!document.hidden) pollActivity();
-    }, ACTIVITY_POLL_MS);
+      if (!document.hidden || notificationState() === "on") pollActivity();
+    }, busy ? ACTIVITY_POLL_MS : IDLE_ACTIVITY_POLL_MS);
     return () => window.clearInterval(timer);
   }, [busy, serviceUp, pollActivity]);
   // Markers wait for the seen record, so a first load never flashes every finished chat as new.
@@ -239,6 +253,7 @@ export function App() {
     setView("chat");
     setNavOpen(false);
   }
+  openRef.current = openConversation;
 
   const visible = conversations.filter((row) => row.title.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
@@ -358,7 +373,7 @@ export function App() {
         {health.state === "ok" && view === "artifacts" && <ArtifactsWorkspace announce={announce} />}
         {health.state === "ok" && view === "settings" && <SettingsWorkspace options={options} onOptionsChange={setOptions} announce={announce} />}
       </main>
-      {tasksOpen && <TasksDrawer onClose={() => setTasksOpen(false)} />}
+      {tasksOpen && <TasksDrawer onClose={() => setTasksOpen(false)} options={options} onOpenConversation={openConversation} />}
       <div className="sr-only" role="status" aria-live="polite">{message}</div>
     </div>
   );

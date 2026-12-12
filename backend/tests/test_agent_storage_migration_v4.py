@@ -73,7 +73,7 @@ def test_upgrade_is_idempotent_and_keeps_every_existing_row(tmp_path, version):
     first = _snapshot(cfg.sqlite_path)
     db.init_db(cfg.sqlite_path)
 
-    assert db.schema_version(cfg.sqlite_path) == db.SCHEMA_VERSION == 4
+    assert db.schema_version(cfg.sqlite_path) == db.SCHEMA_VERSION == 5
     assert before == first == _snapshot(cfg.sqlite_path)
     assert set(AGENT_TABLES) | {"execution_entry_artifacts", "execution_entry_decisions"} <= _tables(cfg.sqlite_path)
     # The conversation is still readable through the app's own API, turns intact.
