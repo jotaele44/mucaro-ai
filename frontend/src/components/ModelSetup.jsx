@@ -93,6 +93,7 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
       allow_live: next?.locality === "remote" ? Boolean(value.allow_live) && name === provider : false,
       agent: canUseTools(name),
       vision: false, // whether a model reads images belongs to that model, so it is asked again
+      connectors: Array.isArray(value.connectors) ? value.connectors : [],
     });
     setError(null);
   }
@@ -217,6 +218,10 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
         </label>
       )}
 
+      {providers && hasModels && value.agent && (
+        <ConnectorPicker selected={value.connectors || []} onChange={(connectors) => onChange({ ...value, connectors })} />
+      )}
+
       {providers && provider !== "mock" && (
         <label className="switch">
           <input type="checkbox" checked={Boolean(value.vision)} onChange={(event) => onChange({ ...value, vision: event.target.checked })} />
@@ -247,6 +252,7 @@ export const modelOf = (options) => {
     allow_live: Boolean(options?.allow_live),
     agent: canUseTools(provider) && options?.agent !== false,
     vision: provider !== "mock" && Boolean(options?.vision),
+    connectors: Array.isArray(options?.connectors) ? options.connectors.filter((id) => typeof id === "string").slice(0, 20) : [],
   };
 };
 
@@ -256,4 +262,47 @@ export function modelLabel(model) {
   if (model.model_provider === "mock") return "no model (quotes sources)";
   const kind = model.model_provider === LOCAL ? "local" : model.model_provider === REMOTE ? "remote server" : model.model_provider === ENGINE ? "built-in engine" : model.model_provider;
   return model.model_name ? `${model.model_name} (${kind})` : `automatic (${kind})`;
+}
+
+/**
+ * Which connectors (MCP servers, set up in Settings) this chat's model may propose to use. Only ready connectors with
+ * a tool list are offered; every call they make still asks first.
+ */
+function ConnectorPicker({ selected, onChange }) {
+  const [connectors, setConnectors] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api
+      .connectors()
+      .then((result) => alive && setConnectors(result.connectors || []))
+      .catch(() => alive && setConnectors([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const usable = (connectors || []).filter((row) => row.ready && row.tools.length > 0);
+  if (!connectors || usable.length === 0) return null;
+  const chosen = new Set(selected);
+  return (
+    <div className="connector-picker" role="group" aria-label="Connectors for this chat">
+      <p className="small muted">Connectors this chat may use. Each call asks you first.</p>
+      {usable.map((row) => (
+        <label key={row.server_id} className="switch">
+          <input
+            type="checkbox"
+            checked={chosen.has(row.server_id)}
+            onChange={(event) => {
+              const next = new Set(chosen);
+              if (event.target.checked) next.add(row.server_id);
+              else next.delete(row.server_id);
+              onChange([...next]);
+            }}
+          />
+          <span>
+            {row.name} <span className="muted">({row.tools.length} {row.tools.length === 1 ? "tool" : "tools"}{row.locality === "remote" ? ", on another computer" : ""})</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
 }

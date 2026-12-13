@@ -3,10 +3,10 @@
 Tool calls have their own chained audit (`tools.py`) and permission leases theirs (`permission_leases.py`). What
 was missing is a single record of what entered the library and what Mucaro was allowed to do: sources ingested or
 removed, web snapshots persisted, folder grants and revocations, lease grants and revocations, model settings
-changes, models imported into, copied in or removed from the local model store, and scheduled tasks created,
-changed or removed. Each event records identifiers, hashes and counts only. It never records document text, a
-secret such as an API key, or a full web address (only its host), so the stream can be read to diagnose a problem
-without exposing private content.
+changes, models imported into, copied in or removed from the local model store, scheduled tasks created,
+changed or removed, and connectors (MCP servers) added, changed or removed. Each event records identifiers,
+hashes and counts only. It never records document text, a secret such as an API key, or a full web address (only
+its host), so the stream can be read to diagnose a problem without exposing private content.
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ EVENT_KINDS = (
     "MODEL_COPIED",
     "MODEL_REMOVED",
     "SCHEDULE_CHANGED",
+    "CONNECTOR_CHANGED",
 )
 
 # Keys that may never appear in an event, at any depth. A caller that passes one is a bug, so it is refused.

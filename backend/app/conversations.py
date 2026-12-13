@@ -52,13 +52,18 @@ def create_conversation(
 
 def _model_choice(model: dict[str, Any]) -> dict[str, Any]:
     # The model chosen for this chat; the client sends it back as run options on each message.
-    return {
+    choice = {
         "model_provider": str(model["model_provider"]).strip().lower(),
         "model_name": (str(model.get("model_name") or "").strip() or None),
         "allow_live": bool(model.get("allow_live")),
         "agent": bool(model.get("agent")),
         "vision": bool(model.get("vision")),
     }
+    # Connectors (MCP servers) this chat's model may propose; kept only when some were switched on.
+    connectors = [str(item)[:20] for item in dict.fromkeys(model.get("connectors") or [])][:20]
+    if connectors:
+        choice["connectors"] = connectors
+    return choice
 
 
 def set_conversation_model(conversation_id: str, model: dict[str, Any], cfg: Settings = settings) -> dict[str, Any]:
