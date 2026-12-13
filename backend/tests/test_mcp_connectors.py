@@ -41,7 +41,7 @@ from backend.tests.test_agent_loop import (  # noqa: F401
 from backend.tests.test_api import make_settings
 
 FAKE_SERVER = Path(__file__).with_name("fake_mcp_server.py")
-SECRET_KEY = "sk-connector-secret-123456"
+SECRET_KEY = "connector-test-credential-0001"
 
 
 def _command(mode: str = "ok") -> list[str]:
