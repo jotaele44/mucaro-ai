@@ -192,3 +192,12 @@ def test_subagent_gets_the_chats_switched_on_connectors_and_they_still_ask(serve
     request = _events(cfg, run["run_id"], "approval_request")[0]
     assert request["tool_name"] == "mcp.call" and request["subagent"] == 1  # a connector call always asks, even in Auto
     assert get_run(run["run_id"], cfg)["phase"] == "tools"
+
+
+def test_three_subagents_using_every_step_still_finish_the_run(server, cfg):
+    """The longest supported run (3 subagents x 6 steps, all pre-approved) must not stall at the phase budget."""
+    child = [_call("source_library.status", {}, f"s{n}") for n in range(agent_loop.MAX_SUBAGENT_STEPS)] + [_text("One source.")]
+    _Scripted.script = [_calls(*[("agent.delegate", {"task": f"task {n}"}, f"d{n}") for n in range(3)])] + child * 3 + [_text("All three agree.")]
+    run = _submit(cfg, "ask three subagents", mode="auto")
+    assert run["state"] == "COMPLETED" and run["outcome"] == "ANSWERED"
+    assert [event["status"] for event in _events(cfg, run["run_id"], "subagent")].count("FINISHED") == 3

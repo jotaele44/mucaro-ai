@@ -823,6 +823,10 @@ def _advance_once(run_id: str, cfg: Settings) -> None:
             return
         else:
             raise RunError("ERROR_RUN_PHASE_UNKNOWN", phase)
+    # Budget used up mid-run (a long agent or subagent run): continue in a fresh pass rather than stall.
+    # Every phase still moves toward an end; the agent and subagent step limits bound the total work.
+    with _LOCKS_GUARD:
+        _RUN_KICKS.add(run_id)
 
 
 def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
