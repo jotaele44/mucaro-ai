@@ -71,6 +71,7 @@ from .ingestion import (
 )
 from .parser import ParseError
 from .models import (
+    ConnectorRequest,
     ScheduleRequest,
     ScheduleUpdate,
     ApprovalRequest,
@@ -113,6 +114,7 @@ from .model_settings import ModelSettingsError, public_model_settings, save_mode
 from .model_engine import EngineError, engine_status, reap_registered
 from .model_scheduler import SCHEDULER as ENGINE_SCHEDULER
 from .model_store import ModelStoreError, copy_model, import_model, list_models, remove_model, show_model
+from .mcp_servers import ConnectorError, delete_connector, list_connectors, refresh_tools, save_connector
 from .schedules import ScheduleError, create_schedule, delete_schedule, list_schedules, run_now, start_scheduler, update_schedule
 from .transcription import MAX_AUDIO_BYTES, TranscriptionError, speech_status, transcribe
 from .multimodal import MULTIMODAL_SUFFIXES
@@ -1083,6 +1085,44 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     @app.get("/offline-manifest")
     def offline_manifest(offline: bool = False) -> dict:
         return build_offline_manifest(system_offline=offline, cfg=cfg)
+
+    # Connectors (Phase 4c): MCP servers the operator added. Saving never runs one; "refresh" asks it for its tools.
+    def connector_error(exc: ConnectorError) -> HTTPException:
+        return api_error(exc.status, exc.detail, status_code=exc.http_status)
+
+    @app.get("/connectors")
+    def connectors_list(_auth: dict = Depends(require_auth)) -> dict:
+        return list_connectors(cfg)
+
+    @app.post("/connectors")
+    def connectors_create(req: ConnectorRequest, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return {"status": "CONNECTOR_SAVED", "connector": save_connector(None, req.model_dump(exclude_none=True), cfg)}
+        except ConnectorError as exc:
+            raise connector_error(exc) from exc
+
+    @app.patch("/connectors/{server_id}")
+    def connectors_update(server_id: str, req: ConnectorRequest, _auth: dict = Depends(require_auth)) -> dict:
+        changes = req.model_dump(exclude_none=True)
+        changes.pop("transport", None)  # a connector's transport is fixed when it is added
+        try:
+            return {"status": "CONNECTOR_SAVED", "connector": save_connector(server_id, changes, cfg)}
+        except ConnectorError as exc:
+            raise connector_error(exc) from exc
+
+    @app.delete("/connectors/{server_id}")
+    def connectors_delete(server_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return delete_connector(server_id, cfg)
+        except ConnectorError as exc:
+            raise connector_error(exc) from exc
+
+    @app.post("/connectors/{server_id}/refresh")
+    def connectors_refresh(server_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return {"status": "CONNECTOR_TOOLS_REFRESHED", "connector": refresh_tools(server_id, cfg)}
+        except ConnectorError as exc:
+            raise connector_error(exc) from exc
 
     # Scheduled tasks (Phase 4a): a prompt Mucaro sends to its own chat on a cadence, while it is running.
     def schedule_error(exc: ScheduleError) -> HTTPException:

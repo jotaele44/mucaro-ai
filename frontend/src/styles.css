@@ -1949,6 +1949,48 @@ html {
   gap: 10px;
 }
 
+/* Connectors (MCP servers) in Settings, and the per-chat picker in the model sheet. */
+.connector-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.connector-row {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.connector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.connector-target code,
+.connector-tools code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.connector-tools ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.connector-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 4px;
+}
+
 /* Scheduled tasks, at the top of Background tasks. */
 .scheduled {
   padding-bottom: 12px;

@@ -109,6 +109,7 @@
     "github.pr_view",
     "github.prs_list",
     "memory.list",
+    "mcp.call",
     "ocr.analyze_image",
     "product.audit",
     "repo.clone",
