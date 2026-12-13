@@ -30,6 +30,15 @@ datas = [
     (str(ROOT / "backend" / "app" / "gis_grids"), "backend/app/gis_grids"),
     (BUILD_IDENTITY_FILE, "."),
 ]
+# The built-in model engine (llama.cpp llama-server and its libraries), already checked against
+# packaging/engine/llama-cpp.json by scripts/build_macos_app.py. Added as data so its bytes are
+# copied as they are; backend.app.local_tools finds it under runtime/bin.
+ENGINE_BUNDLE_DIR = os.environ.get("MUCARO_ENGINE_BUNDLE_DIR") or None
+if ENGINE_BUNDLE_DIR:
+    engine_dir = Path(ENGINE_BUNDLE_DIR)
+    if not (engine_dir / "llama-server").is_file() or not (engine_dir / "engine-provenance.json").is_file():
+        raise RuntimeError("MUCARO_ENGINE_BUNDLE_DIR must hold a verified engine install")
+    datas += [(str(path), "runtime/bin") for path in sorted(engine_dir.iterdir()) if path.is_file()]
 binaries = []
 hiddenimports = collect_submodules("backend.app") + collect_submodules("uvicorn")
 for package in ("rasterio", "pyproj", "shapely"):
