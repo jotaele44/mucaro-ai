@@ -187,6 +187,12 @@ def workflow(base: str, token: str) -> dict[str, Any]:
     for row in (manifest or {}).get("capabilities", []) if status == 200 else []:
         capabilities.setdefault(str(row.get("state_now")), []).append(str(row.get("capability")))
     result["offline_manifest"] = {state: sorted(names) for state, names in sorted(capabilities.items())}
+    # Recorded, not gating: the bundled model engine is unverified on Apple Silicon until this reports it available (SD-014).
+    status, loaded = call(base, "GET", "/engine/ps", token=token)
+    engine = (loaded or {}).get("engine") if status == 200 and isinstance(loaded, dict) else None
+    result["builtin_engine"] = (
+        {key: engine.get(key) for key in ("status", "available", "bundled", "reasons")} if isinstance(engine, dict) else {"status": f"HTTP_{status}"}
+    )
     answer_run_id = final.get("answer_run_id")
     status, exported = call(base, "GET", f"/exports/{answer_run_id}", token=token) if answer_run_id else (0, None)
     result["export_status"] = status

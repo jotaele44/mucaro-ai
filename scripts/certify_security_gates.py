@@ -29,6 +29,7 @@ from backend.app.security_gates import (
     listening_addresses,
     lock_integrity,
     loopback_only,
+    native_engine_sbom,
     npm_sbom,
     python_sbom,
     scan_evidence_secret_fields,
@@ -41,6 +42,7 @@ from backend.app.security_gates import (
 
 LOCK = ROOT / "packaging" / "macos" / "requirements-macos-arm64.lock"
 PACKAGE_LOCK = ROOT / "frontend" / "package-lock.json"
+ENGINE_MANIFEST = ROOT / "packaging" / "engine" / "llama-cpp.json"
 DISPOSITIONS = ROOT / "_architecture" / "release" / "security" / "static_security_dispositions_v1.json"
 STATIC_TARGETS = ["backend/app", "packaging", "scripts"]
 SECURITY_REGRESSIONS = [
@@ -194,6 +196,10 @@ def main() -> int:
     boms = {
         "python_macos_arm64": ("sbom-python-macos-arm64.cdx.json", python_sbom(LOCK, root=ROOT, app_version=version)),
         "gui_bundle": ("sbom-gui.cdx.json", npm_sbom(PACKAGE_LOCK, root=ROOT, runtime_roots=["react", "react-dom"], app_version=version)),
+        "model_engine_macos_arm64": (
+            "sbom-model-engine-macos-arm64.cdx.json",
+            native_engine_sbom(ENGINE_MANIFEST, target="macos-arm64", root=ROOT, app_version=version),
+        ),
     }
     sbom_rows: dict[str, dict[str, Any]] = {}
     for key, (name, bom) in boms.items():

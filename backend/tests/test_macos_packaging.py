@@ -81,6 +81,53 @@ def test_spec_bundles_resources_that_exist() -> None:
     assert '"MUCARO_BUILD_IDENTITY_FILE": str(build_identity)' in build_text
 
 
+def test_spec_and_build_bundle_the_pinned_engine_without_gating_on_it() -> None:
+    build = _load_script("build_macos_app")
+    spec_text = (PACKAGING / "mucaro.spec").read_text(encoding="utf-8")
+    build_text = (ROOT / "scripts" / "build_macos_app.py").read_text(encoding="utf-8")
+    assert build.ENGINE_MANIFEST == ROOT / "packaging" / "engine" / "llama-cpp.json"
+    assert 'os.environ.get("MUCARO_ENGINE_BUNDLE_DIR")' in spec_text and '"runtime/bin"' in spec_text
+    assert '"MUCARO_ENGINE_BUNDLE_DIR": engine["directory"] if engine["staged"] else ""' in build_text
+    # Unverified on Apple Silicon: the engine check is recorded and must not decide the build status yet.
+    assert build.NON_BLOCKING_CHECKS == {"gatekeeper", "bundled_engine"}
+    members = build.engine_members()
+    assert any(member["install"] == build.ENGINE_EXECUTABLE and member["executable"] for member in members)
+    assert any(member["install"].startswith("LICENSE") for member in members)
+    verify_text = (ROOT / "scripts" / "verify_macos_app.py").read_text(encoding="utf-8")
+    assert 'result["builtin_engine"]' in verify_text
+
+
+def test_bundled_engine_check_reports_presence_and_missing_files(tmp_path: Path) -> None:
+    build = _load_script("build_macos_app")
+    assert build.verify_bundled_engine(tmp_path, run=False) == {"ok": False, "status": "ENGINE_NOT_IN_BUNDLE"}
+    folder = tmp_path / "Contents" / "Frameworks" / "runtime" / "bin"
+    folder.mkdir(parents=True)
+    members = build.engine_members()
+    for member in members:
+        (folder / member["install"]).write_bytes(b"stand-in")
+    (folder / build.ENGINE_EXECUTABLE).chmod(0o644)
+    assert build.verify_bundled_engine(tmp_path, run=False)["executable_bit"] is False
+    build.make_engine_executable(tmp_path)
+    present = build.verify_bundled_engine(tmp_path, run=False)
+    assert present["ok"] is True and present["status"] == "ENGINE_BUNDLED"
+    assert present["directory"] == "Contents/Frameworks/runtime/bin" and present["missing"] == []
+    assert present["byte_identical_to_pin"] == 0 and present["licence_file"] is True
+    library = next(member["install"] for member in members if member["install"] != build.ENGINE_EXECUTABLE)
+    (folder / library).unlink()
+    incomplete = build.verify_bundled_engine(tmp_path, run=False)
+    assert incomplete["ok"] is False and incomplete["missing"] == [library] and incomplete["status"] == "ENGINE_BUNDLE_INCOMPLETE"
+
+
+def test_staging_a_wrong_engine_archive_is_reported_not_raised(tmp_path: Path) -> None:
+    build = _load_script("build_macos_app")
+    wrong = tmp_path / "wrong.tar.gz"
+    wrong.write_bytes(b"not the pinned archive")
+    staged = build.stage_engine(tmp_path / "stage", archive=wrong)
+    assert staged["ok"] is False and staged["staged"] is False
+    assert staged["status"].startswith("ERROR_ENGINE_SOURCE_")
+    assert not (tmp_path / "stage" / build.ENGINE_EXECUTABLE).exists()
+
+
 def test_icon_renderer_emits_a_valid_png() -> None:
     build = _load_script("build_macos_app")
     data = build.render_icon_png(48)
