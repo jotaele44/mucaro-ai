@@ -43,7 +43,13 @@ function ApprovalCard({ request, onDecided, announce }) {
 
   return (
     <section className="card approval-card" aria-label={`Permission request for ${request.tool_name}`}>
-      <p className="card-kicker">{request.requested_by === "model" ? "The model wants to run an action" : "Permission needed"}</p>
+      <p className="card-kicker">
+        {request.subagent
+          ? `Subagent ${request.subagent} wants to run an action`
+          : request.requested_by === "model"
+            ? "The model wants to run an action"
+            : "Permission needed"}
+      </p>
       <h3 className="card-title">{request.tool_name}</h3>
       <details open>
         <summary>Arguments</summary>
@@ -169,6 +175,7 @@ function ToolDrawer({ calls, onClose }) {
             <div className="tool-row-head">
               <span className={`status-chip status-${(call.status || "PENDING").toLowerCase()}`}>{call.status || "PENDING"}</span>
               <strong>{call.tool_name}</strong>
+              {call.subagent && <span className="muted small">subagent {call.subagent}</span>}
               {call.retry_of && <span className="muted small">retry of {call.retry_of.slice(0, 16)}…</span>}
             </div>
             <details>
@@ -185,6 +192,52 @@ function ToolDrawer({ calls, onClose }) {
         ))}
       </ul>
     </Sheet>
+  );
+}
+
+const SUBAGENT_STATUS = { RUNNING: "Working", FINISHED: "Done", STOPPED: "Stopped", INTERRUPTED: "Stopped" };
+
+/** Subagents the model started in this run: their task, their own actions and what they reported back. */
+function Subagents({ subagents, calls }) {
+  if (!subagents.size) return null;
+  return (
+    <ul className="subagent-list" aria-label="Subagents">
+      {[...subagents.values()].map((child) => {
+        const own = [...calls.values()].filter((call) => call.subagent === child.n);
+        const status = child.status || "RUNNING";
+        return (
+          <li key={child.n} className="subagent">
+            <details>
+              <summary>
+                <span className={`status-chip status-${status === "FINISHED" ? "completed" : status === "RUNNING" ? "running" : "interrupted"}`}>
+                  {SUBAGENT_STATUS[status] || status}
+                </span>
+                <strong>Subagent {child.n}</strong>
+                <span className="subagent-task">{child.task}</span>
+              </summary>
+              <p className="muted small">
+                {plural(child.step || 0, "step", "steps")} · {plural(own.length, "action", "actions")}, each asked like any other
+              </p>
+              {own.length > 0 && (
+                <ul className="subagent-calls">
+                  {own.map((call) => (
+                    <li key={call.tool_call_id}>
+                      <span className={`status-chip status-${(call.status || "PENDING").toLowerCase()}`}>{call.status || "PENDING"}</span> {call.tool_name}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {child.answer && (
+                <div className="subagent-answer">
+                  <p className="muted small">Reported back to the model (not yet checked against sources):</p>
+                  <p>{child.answer}</p>
+                </div>
+              )}
+            </details>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -315,6 +368,8 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
             {toolLabel}
           </button>
         )}
+
+        <Subagents subagents={view.subagents} calls={view.calls} />
 
         {view.pendingApprovals.map((request) => (
           <ApprovalCard key={request.tool_call_id} request={request} onDecided={onChanged} announce={announce} />

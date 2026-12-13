@@ -53,6 +53,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     ("MODEL_ROUTE", "MODEL_UNAVAILABLE"),  # no eligible model for this turn
     ("MODEL_SETTINGS", "INPUT_INVALID"),
     ("SCHEDULE", "INPUT_INVALID"),  # scheduled tasks: a bad cadence, an unknown schedule or the schedule limit
+    ("SUBAGENT", "INPUT_INVALID"),  # agent.delegate: a missing or oversized task
     # connectors (MCP servers): an unconfirmed command or a switched-off connector is a refusal,
     # anything else about the saved settings is bad input
     ("CONNECTOR_COMMAND_NOT_CONFIRMED", "BLOCKED_ACTION"),
