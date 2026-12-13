@@ -215,17 +215,22 @@
       "category": "TOOLS",
       "canonical_surface": "backend/app/tools.py:request_tool_call",
       "implementation_refs": [
-        "backend/app/tools.py"
+        "backend/app/tools.py",
+        "backend/app/mcp_servers.py",
+        "backend/app/mcp_client.py"
       ],
       "shared_contracts": [
         "PERMISSION",
         "EXECUTION",
         "PROVENANCE"
       ],
-      "tool_registry_bridges": [],
+      "tool_registry_bridges": [
+        "mcp.call"
+      ],
       "evidence_refs": [
         "backend/tests/test_tools.py",
-        "backend/tests/test_contracts.py"
+        "backend/tests/test_contracts.py",
+        "backend/tests/test_mcp_connectors.py"
       ],
       "boundary": "All registered tools share pending approval, immutable argument digest, atomic execution claim, timeout, failure, and hash-chained audit semantics."
     },

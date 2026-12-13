@@ -52,6 +52,18 @@ _RULES: tuple[tuple[str, str], ...] = (
     ("REMOTE_MODEL", "MODEL_UNAVAILABLE"),
     ("MODEL_ROUTE", "MODEL_UNAVAILABLE"),  # no eligible model for this turn
     ("MODEL_SETTINGS", "INPUT_INVALID"),
+    ("SCHEDULE", "INPUT_INVALID"),  # scheduled tasks: a bad cadence, an unknown schedule or the schedule limit
+    # connectors (MCP servers): an unconfirmed command or a switched-off connector is a refusal,
+    # anything else about the saved settings is bad input
+    ("CONNECTOR_COMMAND_NOT_CONFIRMED", "BLOCKED_ACTION"),
+    ("CONNECTOR_DISABLED", "BLOCKED_ACTION"),
+    ("CONNECTOR", "INPUT_INVALID"),
+    ("MCP_UNAUTHORIZED", "PERMISSION_DENIED"),
+    ("MCP_SERVER_INVALID", "INPUT_INVALID"),
+    ("MCP_CALL_ARGUMENTS", "INPUT_INVALID"),
+    ("MCP_CALL_ERROR", "TOOL_FAILURE"),  # the server ran the tool and the tool reported an error
+    ("MCP_REPLY_TOO_LARGE", "TOOL_FAILURE"),
+    ("MCP_", "REMOTE_SERVICE_UNAVAILABLE"),  # the server did not start, answer or keep to the protocol
     ("SPEECH_SERVER_NOT_SET", "INPUT_INVALID"),  # voice input needs a speech server set in Settings
     ("SPEECH_SERVER", "REMOTE_SERVICE_UNAVAILABLE"),
     ("SPEECH_RESPONSE", "REMOTE_SERVICE_UNAVAILABLE"),

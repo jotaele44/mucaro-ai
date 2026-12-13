@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-dag/1.0",
-  "updated_utc": "2026-12-02T00:00:00Z",
+  "updated_utc": "2026-12-13T16:52:54Z",
   "nodes": [
     {
       "node_id": "N00",
@@ -324,7 +324,7 @@
         "N03",
         "N05"
       ],
-      "state": "PROVISIONAL",
+      "state": "PASS",
       "risk": "MEDIUM",
       "user_value": "HIGH",
       "downstream_unlock_value": "HIGH",
@@ -333,7 +333,7 @@
         "model-routing benchmark"
       ],
       "blocker": null,
-      "notes": "Routing, MATRIX-012 and TGT-009 PASS (live remote evaluation 2026-11-17, receipt _architecture/release/evidence/tgt009_live_9e8659bb22b3.json); local provider verified against a protocol-faithful fake server. Remaining: real local-model evaluation (TGT-008) and INV-004 residue."
+      "notes": "PASS at main 6041320748f0d65f92556226bd64cfe58a9b0913: TGT-008 (real local model on Apple Silicon, run https://github.com/jotaele44/mucaro-ai/actions/runs/48423367338), TGT-009 (live remote evaluation), TGT-010, MATRIX-012 (model-routing benchmark) and INV-004 (remote contract tests) are all PASS."
     },
     {
       "node_id": "N14",

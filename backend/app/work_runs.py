@@ -50,6 +50,7 @@ from . import agent_loop
 from .narration_check import NARRATION_WARNING, narration_conflicts
 from .attachments import MAX_ATTACHMENTS_PER_MESSAGE, AttachmentError, get_attachment, model_blocks, reference_block
 from .model_router import MODEL_PROVIDER_SPECS, ModelProviderError, context_tokens_for, generate_turn, supports_tool_calls
+from .mcp_servers import agent_tools as mcp_agent_tools
 from .model_routing_policy import ModelRoutingError, plan_model_route
 from .next_vector import STATUS_ABSENT as NEXT_VECTOR_ABSENT
 from .next_vector import STATUS_ECHO as NEXT_VECTOR_ECHO
@@ -1113,7 +1114,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             if call is None or call["status"] not in {"EXECUTED", "FAILED", "DENIED", "CANCELLED", "INTERRUPTED"}:
                 _update(run_id, cfg, lambda current: current.__setitem__("phase", "tools"))
                 return True
-            transcript.append({"role": "tool", "call_id": item["id"], "name": call["tool_name"],
+            transcript.append({"role": "tool", "call_id": item["id"], "name": item.get("name") or call["tool_name"],
                                "content": agent_loop.render_tool_result(call)})
             _bind_cloned_repository(run, call, cfg)
 
@@ -1137,6 +1138,8 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     conversation = get_conversation(run["conversation_id"], cfg) or {"turns": []}
     # The repository this chat is bound to; a model can use coding tools on it and on nothing else.
     repo = conversation.get("repo") or None
+    # Connector tools the chat switched on; only ready connectors with a refreshed tool list contribute.
+    connectors = mcp_agent_tools(list(options.get("connectors") or []), cfg)
     executed = [call for call in _run_calls(run, cfg) if call["status"] == "EXECUTED"]
     step_limit = agent_loop.max_steps(repo)
     context = agent_context(
@@ -1162,7 +1165,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     try:
         turn = generate_turn(
             messages,
-            [] if exhausted else agent_loop.agent_tool_specs(repo),
+            [] if exhausted else agent_loop.agent_tool_specs(repo, connectors),
             model_provider=route["selected_provider"],
             model_name=route["selected_model"],
             cfg=cfg,
@@ -1196,11 +1199,11 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     events: list[tuple[str, dict[str, Any]]] = []
     for proposal in turn["tool_calls"]:
         arguments, refusal = (None, proposal["error"]) if proposal.get("error") else agent_loop.validate_proposal(
-            proposal["name"], proposal["arguments"], repo=repo, executed=executed)
+            proposal["name"], proposal["arguments"], repo=repo, executed=executed, connectors=connectors)
         record = None
         if refusal is None:
             try:
-                record = request_tool_call(proposal["name"], arguments, cfg=cfg, requested_by="model",
+                record = request_tool_call(agent_loop.governed_tool_name(proposal["name"], connectors), arguments, cfg=cfg, requested_by="model",
                                            reason=f"proposed by the model, step {step + 1}", run_id=run_id)["tool_call"]
             except ToolRuntimeError as exc:
                 refusal = f"{exc.status}: {exc.detail}"
@@ -1210,13 +1213,15 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             events.append(("warning", {"status": "WARN_AGENT_PROPOSAL_REFUSED", "category": "BLOCKED_ACTION",
                                        "detail": f"{str(proposal['name'])[:80]}: {refusal}"}))
             continue
-        always_ask = bool(agent_loop.AGENT_TOOLS[record["tool_name"]].get("always_ask"))
+        # A tool outside the fixed catalogue (a connector's, run through mcp.call) is always asked about.
+        catalogued = agent_loop.AGENT_TOOLS.get(record["tool_name"])
+        always_ask = catalogued is None or bool(catalogued.get("always_ask"))
         # Auto mode pre-approves local read-only tools only when the model itself runs on this machine. A remote
         # model would receive the tool's result, so local content reaching it needs the person's approval per call.
         if run["mode"] == "auto" and _auto_approvable(record["tool_name"]) and not always_ask and model_is_local:
             record = approve_tool_call(record["tool_call_id"], cfg=cfg, approved_by="policy:auto-local-read-only",
                                        expected_arguments_sha256=record["arguments_sha256"])["tool_call"]
-        new_pending.append({"id": proposal["id"], "tool_call_id": record["tool_call_id"]})
+        new_pending.append({"id": proposal["id"], "tool_call_id": record["tool_call_id"], "name": proposal["name"]})
         events.append(("tool_call", _call_view(record)))
     new_ids = [item["tool_call_id"] for item in new_pending]
     events.append(("agent_step", {"step": step + 1, "max_steps": step_limit, "proposed": len(turn["tool_calls"]),

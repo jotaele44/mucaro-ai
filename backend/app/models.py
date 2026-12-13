@@ -26,6 +26,8 @@ class ConversationModelConfig(BaseModel):
     allow_live: bool = False
     agent: bool = False
     vision: bool = False
+    # Connectors (MCP servers, by id) whose tools this chat's model may propose. Each call still asks.
+    connectors: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -191,6 +193,8 @@ class RunOptions(BaseModel):
     agent: bool = False
     # The chat's model can read images. Without it an attached image is not sent to the model.
     vision: bool = False
+    # Connectors switched on for this chat; their tools are offered only while `agent` is on.
+    connectors: list[str] = Field(default_factory=list, max_length=20)
 
 
 class MessageRequest(BaseModel):
@@ -202,6 +206,41 @@ class MessageRequest(BaseModel):
     options: RunOptions = Field(default_factory=RunOptions)
     # Files already uploaded to this conversation that this message carries.
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ConnectorRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=60)
+    transport: Literal["stdio", "http"] | None = None
+    command: str | list[str] | None = None
+    confirm_command: bool | None = None
+    url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=2000)
+    allow_remote: bool | None = None
+    enabled: bool | None = None
+
+
+class ScheduleCadence(BaseModel):
+    kind: Literal["interval", "daily", "weekly"]
+    minutes: int | None = Field(default=None, ge=1, le=10080)
+    time: str | None = Field(default=None, max_length=5)
+    weekday: str | None = Field(default=None, max_length=9)
+
+
+class ScheduleRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=1, max_length=20000)
+    mode: Literal["plan", "ask", "auto"] = "ask"
+    cadence: ScheduleCadence
+    options: RunOptions = Field(default_factory=RunOptions)
+
+
+class ScheduleUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    prompt: str | None = Field(default=None, min_length=1, max_length=20000)
+    mode: Literal["plan", "ask", "auto"] | None = None
+    cadence: ScheduleCadence | None = None
+    options: RunOptions | None = None
+    enabled: bool | None = None
 
 
 class MessageEditRequest(BaseModel):
