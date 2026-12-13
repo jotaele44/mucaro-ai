@@ -225,12 +225,14 @@
         "PROVENANCE"
       ],
       "tool_registry_bridges": [
+        "agent.delegate",
         "mcp.call"
       ],
       "evidence_refs": [
         "backend/tests/test_tools.py",
         "backend/tests/test_contracts.py",
-        "backend/tests/test_mcp_connectors.py"
+        "backend/tests/test_mcp_connectors.py",
+        "backend/tests/test_subagents.py"
       ],
       "boundary": "All registered tools share pending approval, immutable argument digest, atomic execution claim, timeout, failure, and hash-chained audit semantics."
     },

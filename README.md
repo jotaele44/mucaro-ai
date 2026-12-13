@@ -186,6 +186,17 @@ untrusted content. A server on another computer needs **Allow other computer** a
 `MUCARO_AI_LIVE_MODE=1`; its API key is write-only and is never shown again. Adding, changing,
 refreshing and removing connectors are recorded in the governance audit (host only, never the key).
 
+**Subagents.** With **Let the model propose actions** on, the chat's model may propose
+`agent.delegate`: hand one self-contained task to a subagent. Allowing it starts a second model loop
+inside the same run, on the same model, with the same tools as the chat (its repository binding and
+switched-on connectors included) except `agent.delegate` itself. The subagent sees only its task, not
+the chat history, memory or sources. Every action it proposes appears as an ordinary approval card
+marked "Subagent N", under the same rules as the chat's own (Auto pre-approves only local read-only
+actions, and only with a local model). It has up to 6 steps; at most 3 subagents run per message, one
+at a time. Its answer returns to the chat's model as untrusted tool output, and the run's trace
+records which subagents ran and which actions they requested (never the task text). Stopping the run
+stops its subagent and cancels its pending actions.
+
 Copy `.env.example` to `.env` and fill only what you need. `scripts/launch_app.py`
 and `scripts/dev_start.py` load `.env` automatically (shell-exported values win);
 when running `uvicorn` or `mucaro serve` directly, export the variables in your

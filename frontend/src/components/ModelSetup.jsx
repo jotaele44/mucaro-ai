@@ -214,7 +214,7 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
       {providers && hasModels && (
         <label className="switch">
           <input type="checkbox" checked={Boolean(value.agent)} onChange={(event) => onChange({ ...value, agent: event.target.checked })} />
-          <span>Let the model propose actions (search the web, fetch a page, read a repository). Each one asks you first.</span>
+          <span>Let the model propose actions (search the web, fetch a page, read a repository, or hand a task to a subagent). Each one asks you first.</span>
         </label>
       )}
 
