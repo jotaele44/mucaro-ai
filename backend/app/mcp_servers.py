@@ -24,10 +24,11 @@ import shlex
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from referencing.exceptions import Unresolvable
 
 from .config import Settings, settings
 from .governance_audit import record_governance_event
@@ -169,6 +170,45 @@ def _local_refs_only(node: Any) -> bool:
     return True
 
 
+def _refs_resolve(node: Any, root: dict[str, Any]) -> bool:
+    """Every `$ref` is a JSON pointer into this schema that exists (no anchors, no `$dynamicRef`)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$dynamicRef":
+                return False
+            if key == "$ref":
+                if not isinstance(value, str) or not (value == "#" or value.startswith("#/")):
+                    return False
+                target: Any = root
+                for part in value[2:].split("/") if value != "#" else []:
+                    part = unquote(part).replace("~1", "/").replace("~0", "~")
+                    if isinstance(target, dict) and part in target:
+                        target = target[part]
+                    elif isinstance(target, list) and part.isdigit() and int(part) < len(target):
+                        target = target[int(part)]
+                    else:
+                        return False
+            elif not _refs_resolve(value, root):
+                return False
+        return True
+    if isinstance(node, list):
+        return all(_refs_resolve(item, root) for item in node)
+    return True
+
+
+def schema_errors(schema: dict[str, Any], arguments: Any) -> str | None:
+    """The first way `arguments` breaks `schema`, or None. A schema that cannot be applied refuses the call."""
+    try:
+        errors = sorted(Draft202012Validator(schema).iter_errors(arguments), key=lambda error: list(error.absolute_path))
+    except (Unresolvable, SchemaError, RecursionError) as exc:
+        return f"the tool's input schema cannot be applied ({type(exc).__name__})."
+    if not errors:
+        return None
+    first = errors[0]
+    where = ".".join(str(part) for part in first.absolute_path) or "arguments"
+    return f"{where}: {first.message[:200]}"
+
+
 def _strip_ids(node: Any) -> Any:
     if isinstance(node, dict):
         return {key: _strip_ids(value) for key, value in node.items() if key not in {"$id", "$schema"}}
@@ -188,6 +228,8 @@ def sanitize_tool(raw: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(schema, dict) or schema.get("type", "object") != "object" or not _local_refs_only(schema):
         return None
     schema = _strip_ids(schema)
+    if not _refs_resolve(schema, schema):
+        return None
     if len(json.dumps(schema)) > MAX_SCHEMA_BYTES:
         return None
     try:
@@ -446,9 +488,9 @@ def call_connector_tool(server_id: str, tool: str, arguments: dict[str, Any], *,
     known = {item["name"]: item for item in server.get("tools") or []}
     if tool not in known:
         raise ConnectorError("ERROR_CONNECTOR_TOOL_UNKNOWN", f"{server_id} has no tool named {tool!r}; refresh its tools in Settings.", 404)
-    errors = list(Draft202012Validator(known[tool]["input_schema"]).iter_errors(arguments))
-    if errors:
-        raise ConnectorError("ERROR_CONNECTOR_ARGUMENTS_INVALID", f"arguments: {errors[0].message[:200]}")
+    problem = schema_errors(known[tool]["input_schema"], arguments)
+    if problem:
+        raise ConnectorError("ERROR_CONNECTOR_ARGUMENTS_INVALID", problem)
     from .mcp_client import call_tool
 
     try:

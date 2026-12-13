@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -67,6 +68,7 @@ class _McpHttp(BaseHTTPRequestHandler):
     requests: list[dict] = []
     headers_seen: list[dict] = []
     answer_status = 200
+    hold_open = False  # keep the SSE stream open (with keep-alives) after the reply, as some servers do
 
     def log_message(self, *args):
         return
@@ -107,7 +109,16 @@ class _McpHttp(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        self.wfile.write(events.encode())
+        self.wfile.write(b": keep-alive\n\n" + events.encode())
+        self.wfile.flush()
+        if type(self).hold_open:
+            for _ in range(30):  # far longer than the client's deadline in the test
+                time.sleep(0.5)
+                try:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                except OSError:
+                    return
 
 
 @pytest.fixture()
@@ -115,6 +126,7 @@ def http_server():
     _McpHttp.requests = []
     _McpHttp.headers_seen = []
     _McpHttp.answer_status = 200
+    _McpHttp.hold_open = False
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _McpHttp)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}/mcp"
@@ -156,6 +168,18 @@ def test_sanitize_tool_refuses_names_that_would_break_the_wire_mapping():
     assert sanitize_tool({"name": "ok", "inputSchema": {"type": "object", "$defs": {"x": {"type": "string"}},
                                                          "properties": {"y": {"$ref": "#/$defs/x"}}}}) is not None
     assert sanitize_tool({"name": "huge", "inputSchema": {"type": "object", "description": "x" * 9000}}) is None
+    dangling = {"type": "object", "properties": {"y": {"$ref": "#/$defs/missing"}}}
+    assert sanitize_tool({"name": "dangling", "inputSchema": dangling}) is None
+    assert sanitize_tool({"name": "anchor", "inputSchema": {"type": "object", "properties": {"y": {"$ref": "#here"}}}}) is None
+
+
+def test_a_schema_that_cannot_be_applied_refuses_the_proposal_not_the_run():
+    """Even a stored schema with a dangling reference (from before this check) yields a refusal, not an exception."""
+    tool = {"name": "mcp.notes.lookup", "server": "notes", "tool": "lookup",
+            "parameters": {"type": "object", "properties": {"y": {"$ref": "#/$defs/missing"}}}}
+    arguments, refusal = agent_loop.validate_proposal("mcp.notes.lookup", {"y": 1}, connectors=[tool])
+    assert arguments is None and "cannot be applied" in refusal
+    assert mcp_servers.schema_errors(tool["parameters"], {"y": 1}).startswith("the tool's input schema")
 
 
 def test_a_network_connector_needs_consent_and_live_mode_and_keeps_its_key_write_only(cfg, monkeypatch):
@@ -262,6 +286,14 @@ def test_streamable_http_server_with_session_id_sse_and_bearer_key(cfg, http_ser
     last = {key.lower(): value for key, value in _McpHttp.headers_seen[-1].items()}
     assert last["mcp-session-id"] == "session-7" and last["authorization"] == f"Bearer {SECRET_KEY}"
     assert last["mcp-protocol-version"] == "2025-06-18"
+
+    # A server that keeps its event stream open after answering: the reply is used as soon as it arrives.
+    _McpHttp.hold_open = True
+    started = time.monotonic()
+    held = mcp_client.call_tool(mcp_servers._target(saved["server_id"], mcp_servers._read(cfg)[saved["server_id"]]),
+                                "echo", {"text": "open"}, approved=True, timeout=8.0, cfg=cfg)
+    assert held["content"][0]["text"] == "echo: open" and time.monotonic() - started < 6.0
+    _McpHttp.hold_open = False
 
     _McpHttp.answer_status = 401
     with pytest.raises(ConnectorError) as unauthorized:

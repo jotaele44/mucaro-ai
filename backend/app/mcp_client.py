@@ -216,18 +216,7 @@ def _stdio_exchange(target: ServerTarget, method: str, params: dict[str, Any] | 
 
 
 def _parse_http_reply(body: bytes, content_type: str, message_id: int) -> dict[str, Any] | None:
-    if "text/event-stream" in content_type:
-        for event in body.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n\n"):
-            data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
-            if not data:
-                continue
-            try:
-                message = json.loads(data)
-            except ValueError:
-                continue
-            if isinstance(message, dict) and message.get("id") == message_id:
-                return message
-        return None
+    """A plain JSON reply (one response or a batch); SSE replies are read by `_read_sse_reply`."""
     if not body.strip():
         return None
     try:
@@ -267,22 +256,57 @@ def _http_post(target: ServerTarget, message: dict[str, Any], session_id: str | 
     opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(request, timeout=max(1.0, remaining)) as response:
-            body = response.read(MAX_MESSAGE_BYTES + 1)
             content_type = response.headers.get("Content-Type", "")
             new_session = response.headers.get("Mcp-Session-Id") or session_id
+            if "id" not in message:
+                return None, new_session  # a notification: nothing to wait for, even if the server opened a stream
+            if "text/event-stream" in content_type:
+                # The server may keep the stream open after answering, so read event by event and stop at our reply.
+                reply = _read_sse_reply(response, int(message["id"]), deadline)
+            else:
+                body = response.read(MAX_MESSAGE_BYTES + 1)
+                if len(body) > MAX_MESSAGE_BYTES:
+                    raise McpError("ERROR_MCP_REPLY_TOO_LARGE", f"A reply was larger than {MAX_MESSAGE_BYTES} bytes.")
+                reply = _parse_http_reply(body, content_type, int(message["id"]))
     except urllib.error.HTTPError as exc:
         status = "ERROR_MCP_UNAUTHORIZED" if exc.code in {401, 403} else "ERROR_MCP_HTTP"
         raise McpError(status, f"The server answered HTTP {exc.code}.") from exc
+    except TimeoutError as exc:
+        raise McpError("ERROR_MCP_TIMEOUT", "The server did not answer in time.") from exc
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise McpError("ERROR_MCP_UNREACHABLE", f"Could not reach the server: {getattr(exc, 'reason', exc)}") from exc
-    if len(body) > MAX_MESSAGE_BYTES:
-        raise McpError("ERROR_MCP_REPLY_TOO_LARGE", f"A reply was larger than {MAX_MESSAGE_BYTES} bytes.")
-    if "id" not in message:
-        return None, new_session
-    reply = _parse_http_reply(body, content_type, int(message["id"]))
     if reply is None:
         raise McpError("ERROR_MCP_PROTOCOL", f"The server's reply to {message['method']} carried no response.")
     return reply, new_session
+
+
+def _read_sse_reply(response: Any, message_id: int, deadline: float) -> dict[str, Any] | None:
+    """The JSON-RPC response with `message_id` from an SSE stream, read only as far as it."""
+    total = 0
+    data: list[str] = []
+    while True:
+        if time.monotonic() > deadline:
+            raise McpError("ERROR_MCP_TIMEOUT", "The server did not answer in time.")
+        raw = response.readline(MAX_MESSAGE_BYTES + 1)
+        total += len(raw)
+        if total > MAX_MESSAGE_BYTES:
+            raise McpError("ERROR_MCP_REPLY_TOO_LARGE", f"A reply was larger than {MAX_MESSAGE_BYTES} bytes.")
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip())
+            continue
+        if line and raw:
+            continue  # event:, id:, retry: and comments (keep-alives) carry nothing we need
+        if data:  # a blank line, or the end of the stream, closes an event
+            try:
+                event = json.loads("\n".join(data))
+            except ValueError:
+                event = None
+            data = []
+            if isinstance(event, dict) and event.get("id") == message_id and ("result" in event or "error" in event):
+                return event
+        if not raw:
+            return None
 
 
 def _http_exchange(target: ServerTarget, method: str, params: dict[str, Any] | None, timeout: float) -> dict[str, Any]:

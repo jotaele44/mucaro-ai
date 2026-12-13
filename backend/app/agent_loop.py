@@ -18,6 +18,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from .injection_guard import neutralize_fence
+from .mcp_servers import schema_errors
 from .model_router import _format_conversation_context, _format_memory_context
 from .tools import TOOL_REGISTRY
 
@@ -171,11 +172,9 @@ def governed_tool_name(name: str, connectors: list[dict[str, Any]] | None = None
 def _validate_connector_proposal(tool: dict[str, Any], arguments: Any) -> tuple[dict[str, Any] | None, str | None]:
     if not isinstance(arguments, dict):
         return None, "arguments must be a JSON object."
-    errors = sorted(Draft202012Validator(tool["parameters"]).iter_errors(arguments), key=lambda error: list(error.absolute_path))
-    if errors:
-        first = errors[0]
-        where = ".".join(str(part) for part in first.absolute_path) or "arguments"
-        return None, f"{where}: {first.message[:200]}"
+    problem = schema_errors(tool["parameters"], arguments)  # an unusable schema refuses the proposal, never the run
+    if problem:
+        return None, problem
     # The server and tool come from the chat's connector list, never from the model.
     return {"server": tool["server"], "tool": tool["tool"], "arguments": arguments}, None
 
