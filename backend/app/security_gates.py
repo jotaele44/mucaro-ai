@@ -81,6 +81,40 @@ def python_sbom(lock: Path, *, root: Path, app_version: str) -> dict[str, Any]:
     return _bom("Mucaro AI (macOS arm64 Python runtime)", app_version, components, source=lock, root=root)
 
 
+def native_engine_sbom(manifest_path: Path, *, target: str, root: Path, app_version: str) -> dict[str, Any]:
+    """SBOM for the bundled model engine: the pinned upstream archive and each file installed from it."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    spec = manifest["targets"][target]
+    licence = manifest["license"]
+    licence_id = licence["spdx"] if isinstance(licence, dict) else str(licence)
+    purl = f"pkg:github/{manifest['project']}@{manifest['release']}"
+    components: list[dict[str, Any]] = [
+        {
+            "type": "application",
+            "name": manifest["id"],
+            "version": manifest["release"],
+            "purl": purl,
+            "scope": "required",
+            "licenses": [{"license": {"id": licence_id}}],
+            "hashes": [{"alg": "SHA-256", "content": spec["sha256"]}],
+            "externalReferences": [{"type": "distribution", "url": spec["url"]}],
+            "properties": [{"name": "mucaro:target", "value": target}, {"name": "mucaro:archive", "value": spec["asset_name"]}],
+        }
+    ]
+    components += [
+        {
+            "type": "file",
+            "name": member["install"],
+            "version": manifest["release"],
+            "scope": "required",
+            "hashes": [{"alg": "SHA-256", "content": member["sha256"]}],
+            "properties": [{"name": "mucaro:archive_member", "value": member["source"]}],
+        }
+        for member in spec["members"]
+    ]
+    return _bom(f"Mucaro AI ({target} model engine)", app_version, components, source=manifest_path, root=root)
+
+
 def _npm_runtime_closure(packages: dict[str, Any], roots: list[str]) -> set[str]:
     seen: set[str] = set()
     stack = [f"node_modules/{name}" for name in roots]

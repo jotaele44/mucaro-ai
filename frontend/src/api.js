@@ -11,6 +11,8 @@ const HEALTH_TIMEOUT_MS = 5000;
 const UPLOAD_TIMEOUT_MS = 120000;
 // The service waits up to 120 s for the speech server, so the page waits a little longer than that.
 const TRANSCRIBE_TIMEOUT_MS = 150000;
+// Reading a connector's tools starts it and waits up to 60 s for an answer.
+const CONNECTOR_TIMEOUT_MS = 75000;
 // The server sends a keep-alive comment every 10 s; a stream that is silent for 25 s is dead.
 const STREAM_IDLE_MS = 25000;
 
@@ -260,6 +262,12 @@ export const api = {
     if (language) form.append("language", language);
     return request("/transcribe", { method: "POST", body: form, timeoutMs: TRANSCRIBE_TIMEOUT_MS });
   },
+  // Connectors (MCP servers): saving one runs nothing; reading its tools is an explicit Refresh; the API key is write-only.
+  connectors: () => request("/connectors"),
+  createConnector: (payload) => request("/connectors", json("POST", payload)),
+  updateConnector: (id, payload) => request(`/connectors/${encodeURIComponent(id)}`, json("PATCH", payload)),
+  deleteConnector: (id) => request(`/connectors/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  refreshConnector: (id) => request(`/connectors/${encodeURIComponent(id)}/refresh`, { method: "POST", timeoutMs: CONNECTOR_TIMEOUT_MS }),
   probeModels: (baseUrl, apiKey) => request("/models/probe", json("POST", apiKey ? { base_url: baseUrl, api_key: apiKey } : { base_url: baseUrl })),
   offlineManifest: (offline = false) => request(`/offline-manifest?offline=${offline ? "true" : "false"}`),
   modes: () => request("/work-runs/modes"),

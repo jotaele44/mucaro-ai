@@ -174,6 +174,18 @@ in the background then tells you when a chat finishes, fails or needs your appro
 chats started by a schedule. Like the microphone, browser notifications need `localhost` or
 `https`. There are no phone push notifications.
 
+**Connectors (MCP servers).** **Settings → Connectors** adds a Model Context Protocol server: a
+program on this computer (stdio, for example `npx -y @modelcontextprotocol/server-filesystem
+/path/to/folder`) or a server address (Streamable HTTP). Saving one runs nothing: a command must be
+confirmed before it is saved, and **Refresh tools** is what starts the server and reads its tools.
+Tools with a name or input schema Mucaro cannot use safely are skipped and counted. Switch
+connectors on per chat from the chat's **Model** button (with **Let the model propose actions** on).
+Every call a model proposes to a connector asks you first, in every mode including Auto; each call
+starts the server, runs that one tool and stops it. What a server returns is shown to the model as
+untrusted content. A server on another computer needs **Allow other computer** and
+`MUCARO_AI_LIVE_MODE=1`; its API key is write-only and is never shown again. Adding, changing,
+refreshing and removing connectors are recorded in the governance audit (host only, never the key).
+
 Copy `.env.example` to `.env` and fill only what you need. `scripts/launch_app.py`
 and `scripts/dev_start.py` load `.env` automatically (shell-exported values win);
 when running `uvicorn` or `mucaro serve` directly, export the variables in your

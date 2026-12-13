@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-acceptance-ledger/1.0",
-  "updated_utc": "2026-12-03T00:00:00Z",
+  "updated_utc": "2026-12-13T16:52:54Z",
   "rows": [
     {
       "requirement_id": "GOAL-001",
@@ -526,23 +526,29 @@
       "requirement_id": "INV-004",
       "requirement_text": "Local-first privacy",
       "scope_state": "IN_SCOPE",
-      "implementation_state": "PARTIAL",
+      "implementation_state": "IMPLEMENTED",
       "implementation_refs": [
         "backend/app/model_router.py",
-        "backend/app/model_routing_policy.py"
+        "backend/app/model_routing_policy.py",
+        "backend/app/permission_engine.py"
       ],
       "dependencies": [],
-      "positive_gate": null,
-      "negative_gate": null,
+      "positive_gate": "backend/tests/test_remote_contracts.py::test_openai_compatible_remote_gets_only_fenced_retrieved_content_and_local_contracts",
+      "negative_gate": "backend/tests/test_model_permission.py::test_anthropic_permission_denial_happens_before_sdk_transport",
       "benchmark": null,
       "evidence_refs": [
         "backend/tests/test_local_model.py::test_non_loopback_local_url_is_refused_before_any_request",
-        "backend/tests/test_local_model.py::test_remote_forbidden_blocks_a_preferred_remote_provider"
+        "backend/tests/test_local_model.py::test_remote_forbidden_blocks_a_preferred_remote_provider",
+        "backend/tests/test_remote_contracts.py::test_anthropic_gets_only_fenced_retrieved_content_and_local_contracts",
+        "backend/tests/test_remote_contracts.py::test_an_uncited_remote_answer_is_refused_like_a_local_one",
+        "backend/tests/test_model_permission.py::test_local_model_permission_denial_happens_before_transport",
+        "_architecture/release/evidence/tgt009_live_9e8659bb22b3.json",
+        "https://github.com/jotaele44/mucaro-ai/actions/runs/48423367338"
       ],
-      "state": "PROVISIONAL",
+      "state": "PASS",
       "blocker_id": null,
       "dag_node": "N13",
-      "notes": "Defaults are local (mock/loopback model); remote transmission requires explicit live mode, key and per-request allow_live; loopback-only enforcement for the local provider. Remote prompt fencing lands in M5."
+      "notes": "PASS at main 6041320748f0d65f92556226bd64cfe58a9b0913 (PR #396). Defaults are local (mock/loopback model); remote transmission needs explicit live mode, a configured provider or key, and per-request allow_live, and is refused before any transport otherwise; the local provider is loopback-only. The stale 'remote prompt fencing lands in M5' residue is closed: every live provider shares model_router.build_grounded_prompt, which fences retrieved chunks as untrusted <source> data. Contract tests show the OpenAI-compatible remote provider and Anthropic receive only the retrieved chunk, fenced with the untrusted-data rule, never an unselected private document, and that a remote answer passes through the same citation validation, answer-trace contract and exports as a local one (an uncited remote answer is ERROR_UNCITED_ANSWER). Live evidence: the TGT-009 Anthropic receipt (only the retrieved chunk transmitted) and the TGT-008 local run (no non-loopback connection at all)."
     },
     {
       "requirement_id": "INV-005",
@@ -1120,25 +1126,31 @@
       "requirement_id": "TGT-008",
       "requirement_text": "Local AI execution",
       "scope_state": "IN_SCOPE",
-      "implementation_state": "PARTIAL",
+      "implementation_state": "IMPLEMENTED",
       "implementation_refs": [
         "backend/app/model_router.py",
-        "_architecture/release/local_ai_declaration_v1.json"
+        "_architecture/release/local_ai_declaration_v1.json",
+        "scripts/certify_tgt008_local_live.py",
+        ".github/workflows/tgt008-local-model-cert.yml"
       ],
       "dependencies": [],
-      "positive_gate": null,
-      "negative_gate": null,
+      "positive_gate": ".github/workflows/tgt008-local-model-cert.yml",
+      "negative_gate": "backend/tests/test_tgt008_local_live_receipt.py::test_tgt008_receipt_fails_when_private_content_reaches_the_model",
       "benchmark": null,
       "evidence_refs": [
         "backend/tests/test_local_model.py::test_local_answer_is_grounded_cited_and_fences_untrusted_sources",
         "backend/tests/test_local_model.py::test_run_streams_local_tokens_live",
         "backend/tests/test_local_model.py::test_local_ai_declaration_matches_the_provider_registry",
-        "_architecture/release/local_ai_declaration_v1.json"
+        "backend/tests/test_tgt008_local_live_receipt.py::test_tgt008_receipt_passes_when_the_local_model_answers_with_citations",
+        "backend/tests/test_tgt008_local_live_receipt.py::test_tgt008_receipt_fails_when_the_answer_is_uncited",
+        "backend/tests/test_tgt008_local_live_receipt.py::test_tgt008_receipt_fails_when_anything_reaches_for_the_network",
+        "_architecture/release/local_ai_declaration_v1.json",
+        "https://github.com/jotaele44/mucaro-ai/actions/runs/48423367338"
       ],
-      "state": "PROVISIONAL",
+      "state": "PASS",
       "blocker_id": null,
       "dag_node": "N13",
-      "notes": "Loopback OpenAI-compatible provider with streaming, readiness probing and declarations (backends, hardware baseline, memory/storage, offline, limitations). OPEN: evaluation against a real local model on the declared Apple Silicon baseline (tests use a protocol-faithful fake server)."
+      "notes": "PASS: evaluated against a real local model at main 6041320748f0d65f92556226bd64cfe58a9b0913 (PR #396), workflow run https://github.com/jotaele44/mucaro-ai/actions/runs/48423367338: TGT008_LOCAL_LIVE_CERT_OK, 6/6, receipt sha256 44a33ecf2f48bd2c7d023223ffbffeae0b030fef93afb29454eda72cd5bd9683, artifact 16342294242. Hardware: GitHub-hosted Apple M1 (virtual), arm64, macOS 15.8.2, 7,516,192,768 bytes memory, 3 CPUs. Server: llama.cpp 1.1.0 (build 12774) on loopback, CPU inference. Model: Qwen2.5-3B-Instruct GGUF Q4_K_M, Hugging Face revision 7dabda4d, sha256 626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d verified before use. Through the app's own pipeline with a socket guard refusing any non-loopback connection or lookup for the whole run: the provider was ready and resolved the model; a grounded question in an offline-only chat was answered by the local model with CITATION_OK in 7.8 s (40 output tokens, 5.1 tokens/s) and the unselected private document was never sent; a chat turn streamed 38 live deltas; a message matching no source was NO_SOURCES_USED; in an agent turn the model proposed source_library.status and the run stopped AWAITING_APPROVAL with nothing executed; zero non-loopback attempts across 7 requests to the model server. Limitations (owner decision 2026-12-01): the runner has 7 GB, below the declared 16 GB baseline, and the model is 3B rather than the 8B class the declaration sizes for; one model on one machine shows the local path works end to end, not answer quality across models. The receipt logic is tested on every PR against a fake server (passes, and fails for an uncited answer, a leaked private document and an outbound connection)."
     },
     {
       "requirement_id": "TGT-009",
@@ -3135,7 +3147,12 @@
         "backend/app/model_scheduler.py",
         "backend/app/model_router.py",
         "backend/app/engine_cli.py",
+        "backend/app/engine_source.py",
+        "packaging/engine/llama-cpp.json",
+        "scripts/certify_model_engine.py",
+        "scripts/build_macos_app.py",
         "backend/tests/test_model_engine.py",
+        "backend/tests/test_engine_source.py",
         "backend/tests/fake_llama_server.py"
       ],
       "dependencies": [],
@@ -3146,7 +3163,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented and tested against a scripted stand-in for llama-server on Linux. Not done: the engine executable is not bundled (Phase 5), and no run against a real llama-server with a real model has been made (Phase 9), so no gate or evidence is claimed."
+      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented. The engine build is pinned (packaging/engine/llama-cpp.json) and scripts/certify_model_engine.py runs the real pinned llama-server with a real tiny model on Linux x86-64 CPU (workflow engine-live-cert.yml). The macOS build stages the pinned engine into the app under runtime/bin and records a bundled_engine check that does not gate the build. Not done: no run of the bundled engine inside the packaged app on Apple Silicon, no Metal run, no run with a model of useful size, so no gate or evidence is claimed and the state stays OPEN."
     },
     {
       "requirement_id": "SD-015",

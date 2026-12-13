@@ -51,6 +51,7 @@ REQUIRED_PACKAGE_INPUTS = [
     "packaging/runtime/requirements-macos-x86_64.lock",
     "packaging/runtime/macos-arm64.json",
     "packaging/runtime/requirements-macos-arm64.lock",
+    "packaging/engine/llama-cpp.json",
     "frontend/package.json",
     "frontend/package-lock.json",
 ]

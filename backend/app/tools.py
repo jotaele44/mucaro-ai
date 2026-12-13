@@ -35,6 +35,7 @@ from .github_resources import (
     list_github_pull_requests,
 )
 from .ingestion import get_chunks, get_index_status, get_sources
+from .mcp_servers import ConnectorError, call_connector_tool
 from .memory import list_memory_items
 from .ocr_analysis import OCRAnalysisError, analyze_image_ocr
 from .permission_engine import PermissionEngineError, PermissionRequest, require as require_permission
@@ -640,6 +641,17 @@ def _github_gist_view(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any
         raise ToolRuntimeError(exc.status, exc.detail) from exc
 
 
+def _mcp_call(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
+    # Runs only after a person approved this exact call (the registry requires approval and the arguments sha).
+    server, tool, tool_arguments = arguments.get("server"), arguments.get("tool"), arguments.get("arguments", {})
+    if not isinstance(server, str) or not isinstance(tool, str) or not isinstance(tool_arguments, dict):
+        raise ToolRuntimeError("ERROR_MCP_CALL_ARGUMENTS", "mcp.call requires server, tool and an arguments object.")
+    try:
+        return call_connector_tool(server, tool, tool_arguments, approved=True, cfg=cfg)
+    except ConnectorError as exc:
+        raise ToolRuntimeError(exc.status, exc.detail) from exc
+
+
 def _web_fetch(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
     url = arguments.get("url")
     if not isinstance(url, str):
@@ -991,6 +1003,16 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         network="remote",
         handler=_web_fetch_session,
         autopilot_success_statuses=("WEB_BROWSE_SESSION_OK",),
+    ),
+    "mcp.call": ToolDefinition(
+        name="mcp.call",
+        description="Run one tool of a connector (MCP server) the operator added; the server, tool and arguments are shown for approval.",
+        mutates_state=True,
+        requires_approval=True,
+        network="remote",
+        handler=_mcp_call,
+        timeout_seconds=75.0,
+        autopilot_success_statuses=("MCP_CALL_OK",),
     ),
 }
 

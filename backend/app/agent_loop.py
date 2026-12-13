@@ -18,6 +18,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from .injection_guard import neutralize_fence
+from .mcp_servers import schema_errors
 from .model_router import _format_conversation_context, _format_memory_context
 from .tools import TOOL_REGISTRY
 
@@ -146,16 +147,36 @@ def max_steps(repo: dict[str, Any] | None) -> int:
     return MAX_CODING_AGENT_STEPS if repo else MAX_AGENT_STEPS
 
 
-def agent_tool_specs(repo: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def agent_tool_specs(repo: dict[str, Any] | None = None, connectors: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Tool definitions shown to the model: catalogue entries that exist in the governed registry.
 
-    Repository tools appear only when the chat is bound to a repository.
+    Repository tools appear only when the chat is bound to a repository. `connectors` are the tools of the
+    connectors this chat switched on (mcp_servers.agent_tools); each runs as the governed `mcp.call`.
     """
-    return [
+    specs = [
         {"name": name, "description": TOOL_REGISTRY[name].description, "parameters": entry["parameters"]}
         for name, entry in AGENT_TOOLS.items()
         if name in TOOL_REGISTRY and (repo or not entry.get("needs_repo"))
     ]
+    if "mcp.call" in TOOL_REGISTRY:
+        specs += [{"name": tool["name"], "description": tool["description"], "parameters": tool["parameters"]}
+                  for tool in connectors or []]
+    return specs
+
+
+def governed_tool_name(name: str, connectors: list[dict[str, Any]] | None = None) -> str:
+    """The registry tool a proposal runs as: a connector tool runs as `mcp.call`."""
+    return "mcp.call" if any(tool["name"] == name for tool in connectors or []) else name
+
+
+def _validate_connector_proposal(tool: dict[str, Any], arguments: Any) -> tuple[dict[str, Any] | None, str | None]:
+    if not isinstance(arguments, dict):
+        return None, "arguments must be a JSON object."
+    problem = schema_errors(tool["parameters"], arguments)  # an unusable schema refuses the proposal, never the run
+    if problem:
+        return None, problem
+    # The server and tool come from the chat's connector list, never from the model.
+    return {"server": tool["server"], "tool": tool["tool"], "arguments": arguments}, None
 
 
 def _latest(executed: list[dict[str, Any]], tool_name: str, *, where: Any = None) -> dict[str, Any] | None:
@@ -256,12 +277,16 @@ def validate_proposal(
     *,
     repo: dict[str, Any] | None = None,
     executed: list[dict[str, Any]] | None = None,
+    connectors: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Arguments for the governed request, or the reason the proposal is refused before it is requested.
 
     `repo` is the chat's repository binding; `executed` are this run's tool calls in order. Values the
     model may not choose are added here, and only from the binding or from receipts already executed.
     """
+    connector = next((tool for tool in connectors or [] if tool["name"] == name), None)
+    if connector is not None and "mcp.call" in TOOL_REGISTRY:
+        return _validate_connector_proposal(connector, arguments)
     entry = AGENT_TOOLS.get(name)
     if entry is None or name not in TOOL_REGISTRY:
         return None, f"{name!r} is not a tool you can use."
