@@ -29,6 +29,8 @@ export function deriveRun(run, events) {
     route: null,
     agentStep: null,
     calls: new Map(),
+    // Subagents the model started inside this run, by number; their actions are in `calls` with `subagent` set.
+    subagents: new Map(),
     approvals: [],
     question: null,
     questionResolution: null,
@@ -58,6 +60,20 @@ export function deriveRun(run, events) {
       case "agent_step":
         view.agentStep = data;
         break;
+      case "subagent": {
+        const previous = view.subagents.get(data.n) || { n: data.n, toolCallIds: [] };
+        view.subagents.set(data.n, {
+          ...previous,
+          childId: data.child_id,
+          status: data.status === "STARTED" || data.status === "STEP" ? "RUNNING" : data.status,
+          task: data.task_preview ?? previous.task,
+          step: data.step ?? data.steps ?? previous.step ?? 0,
+          maxSteps: data.max_steps ?? previous.maxSteps,
+          toolCallIds: [...new Set([...previous.toolCallIds, ...(data.tool_call_ids || [])])],
+          answer: data.answer_preview ?? previous.answer,
+        });
+        break;
+      }
       case "tool_call":
       case "retry_requested":
         view.calls.set(data.tool_call_id, { ...view.calls.get(data.tool_call_id), ...data });

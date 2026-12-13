@@ -110,5 +110,6 @@ def test_vite_7_3_6_security_regression_is_absent() -> None:
     assert '"vite": "7.3.6"' not in package_json
     assert '"vite": "7.3.6"' not in package_lock
     assert "vite-7.3.6.tgz" not in package_lock
-    assert '"vite": "7.3.7"' in package_json
-    assert "vite-7.3.7.tgz" in package_lock
+    # vite 8 is required by @vitejs/plugin-react 6 (peer vite ^8); 8.4.2 is past the 7.3.6 advisory line.
+    assert '"vite": "8.4.2"' in package_json
+    assert "vite-8.4.2.tgz" in package_lock

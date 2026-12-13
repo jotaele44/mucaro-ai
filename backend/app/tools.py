@@ -641,6 +641,22 @@ def _github_gist_view(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any
         raise ToolRuntimeError(exc.status, exc.detail) from exc
 
 
+def _agent_delegate(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
+    """Start a subagent: a second model loop inside the same run, on one task the person approved.
+
+    The handler only checks the spawn permission and names the subagent; the run (work_runs) drives it.
+    Every tool the subagent proposes is requested on the parent run and goes through the same approval gate.
+    """
+    task = arguments.get("task")
+    if not isinstance(task, str) or not task.strip() or len(task) > SUBAGENT_TASK_MAX_CHARS:
+        raise ToolRuntimeError("ERROR_SUBAGENT_TASK_INVALID", f"agent.delegate requires a task of 1 to {SUBAGENT_TASK_MAX_CHARS} characters.")
+    try:
+        require_permission(PermissionRequest(capability="subagent.spawn", subject="agent.delegate", target="run", origin="agent", approved=True), cfg=cfg)
+    except PermissionEngineError as exc:
+        raise ToolRuntimeError(exc.status, exc.detail) from exc
+    return {"status": "SUBAGENT_STARTED", "child_id": stable_id("subagent", canonical_sha256(task), utc_now()), "task": task.strip()}
+
+
 def _mcp_call(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
     # Runs only after a person approved this exact call (the registry requires approval and the arguments sha).
     server, tool, tool_arguments = arguments.get("server"), arguments.get("tool"), arguments.get("arguments", {})
@@ -720,6 +736,8 @@ def _web_search(arguments: dict[str, Any], cfg: Settings) -> dict[str, Any]:
     except WebSearchError as exc:
         raise ToolRuntimeError(exc.status, exc.detail) from exc
 
+
+SUBAGENT_TASK_MAX_CHARS = 4000
 
 TOOL_REGISTRY: dict[str, ToolDefinition] = {
     "source_library.status": ToolDefinition(
@@ -1013,6 +1031,16 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         handler=_mcp_call,
         timeout_seconds=75.0,
         autopilot_success_statuses=("MCP_CALL_OK",),
+    ),
+    "agent.delegate": ToolDefinition(
+        name="agent.delegate",
+        description="Hand one self-contained sub-task to a subagent: a second model loop that may propose the same tools, each still asked about, and reports back its findings.",
+        mutates_state=False,
+        requires_approval=True,
+        network="none",
+        handler=_agent_delegate,
+        timeout_seconds=10.0,
+        autopilot_success_statuses=("SUBAGENT_STARTED",),
     ),
 }
 

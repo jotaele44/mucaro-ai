@@ -21,7 +21,11 @@ function Transcript({ runId }) {
       {events.filter((event) => event.type !== "text_delta").map((event) => (
         <li key={event.seq}>
           <span className="mono small">#{event.seq}</span> <strong>{event.type}</strong>{" "}
-          <span className="muted small">{event.data.tool_name || event.data.status || event.data.outcome || event.data.reason || ""}</span>
+          <span className="muted small">
+            {event.type === "subagent" ? `subagent ${event.data.n}: ${String(event.data.status).toLowerCase()} · ` : ""}
+            {event.data.subagent ? `subagent ${event.data.subagent} · ` : ""}
+            {event.type === "subagent" ? "" : event.data.tool_name || event.data.status || event.data.outcome || event.data.reason || ""}
+          </span>
         </li>
       ))}
     </ol>
@@ -77,6 +81,15 @@ export function TasksDrawer({ onClose, options, onOpenConversation }) {
                 {counts.DENIED ? ` · ${counts.DENIED} denied` : ""} · {run.event_count} events
                 {run.error ? ` · ${run.error.category}` : ""}
               </p>
+              {run.subagents?.length > 0 && (
+                <ul className="task-subagents" aria-label="Subagents of this run">
+                  {run.subagents.map((child) => (
+                    <li key={child.n} className="muted small">
+                      Subagent {child.n}: {(child.status || "RUNNING").toLowerCase()} · {child.steps} step{child.steps === 1 ? "" : "s"} · {child.tool_calls} action{child.tool_calls === 1 ? "" : "s"}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <button type="button" className="ghost-button" aria-expanded={open === run.run_id} onClick={() => setOpen(open === run.run_id ? null : run.run_id)}>
                 {open === run.run_id ? "Hide transcript" : "View transcript"}
               </button>

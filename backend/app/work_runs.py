@@ -34,6 +34,7 @@ Guarantees (MOB F02-F04, F07-F09, F13-F16, F18; TGT-014, TGT-018):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -94,8 +95,9 @@ EVENT_TYPES = {
     "queued", "run_started", "route", "plan", "tool_call", "approval_request", "tool_started", "tool_result",
     "tool_summary", "question", "question_resolved", "retry_requested", "user_note", "retrieval", "text_delta",
     "citation", "artifact", "warning", "error", "interrupted", "cancelled", "final", "agent_step", "context",
-    "next_vector",
+    "next_vector", "subagent",
 }
+FINISHED_CALL_STATES = {"EXECUTED", "FAILED", "DENIED", "CANCELLED", "INTERRUPTED"}
 MAX_PROMPT_CHARS = 20_000
 TEXT_DELTA_CHARS = 160
 
@@ -330,6 +332,10 @@ def summarize_run(run: dict[str, Any], cfg: Settings = settings) -> dict[str, An
         "error": run.get("error"),
         "context_usage": run.get("context_usage"),
         "tool_summary": summarize_tool_calls(calls),
+        # Subagents this run started: number, state, steps and how many actions each proposed; never the task text.
+        "subagents": [{"n": child["n"], "status": child.get("status"), "steps": child.get("step", 0),
+                       "tool_calls": len(child.get("proposed_call_ids") or [])}
+                      for child in (run.get("agent") or {}).get("children") or []],
         "event_count": int(count),
         "queue_seq": run["queue_seq"],
     }
@@ -650,7 +656,13 @@ def _finalize_interrupt(run_id: str, cfg: Settings) -> None:
         run["state"] = "INTERRUPTED"
         run["finished_at"] = utc_now()
         run["outcome"] = run.get("cancel_reason") or "USER_STOP"
+        stopped = [child for child in (run.get("agent") or {}).get("children") or [] if child.get("status") == "RUNNING"]
+        for child in stopped:
+            child["status"] = "INTERRUPTED"
         _save(conn, run)
+        for child in stopped:
+            _emit(conn, run_id, "subagent", {"child_id": child["child_id"], "n": child["n"], "status": "INTERRUPTED",
+                                             "steps": child.get("step", 0), "tool_call_ids": list(child.get("proposed_call_ids") or [])})
         _emit(conn, run_id, "interrupted", {
             "reason": run["outcome"],
             "cancelled_tool_call_ids": cancelled,
@@ -802,12 +814,19 @@ def _advance_once(run_id: str, cfg: Settings) -> None:
         elif phase == "agent":
             if not _phase_agent(run, cfg):
                 return
+        elif phase == "subagent":
+            if not _phase_subagent(run, cfg):
+                return
         elif phase == "answer":
             _phase_answer(run, cfg)
         elif phase == "done":
             return
         else:
             raise RunError("ERROR_RUN_PHASE_UNKNOWN", phase)
+    # Budget used up mid-run (a long agent or subagent run): continue in a fresh pass rather than stall.
+    # Every phase still moves toward an end; the agent and subagent step limits bound the total work.
+    with _LOCKS_GUARD:
+        _RUN_KICKS.add(run_id)
 
 
 def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
@@ -879,8 +898,14 @@ def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
     _update(run_id, cfg, change, events)
 
 
-def _call_view(call: dict[str, Any]) -> dict[str, Any]:
-    return {
+def _subagent_labels(run: dict[str, Any]) -> dict[str, int]:
+    """Which subagent (by number) proposed each call, so its cards say so."""
+    return {call_id: int(child["n"]) for child in (run.get("agent") or {}).get("children") or []
+            for call_id in child.get("proposed_call_ids") or []}
+
+
+def _call_view(call: dict[str, Any], subagent: int | None = None) -> dict[str, Any]:
+    view = {
         "tool_call_id": call["tool_call_id"],
         "tool_name": call["tool_name"],
         "arguments": call.get("arguments", {}),
@@ -890,12 +915,15 @@ def _call_view(call: dict[str, Any]) -> dict[str, Any]:
         # "model" when the chat's model proposed the call; the person still decides.
         "requested_by": call.get("requested_by"),
     }
+    if subagent is not None:
+        view["subagent"] = subagent  # a subagent proposed it; the person still decides
+    return view
 
 
-def _result_view(call: dict[str, Any]) -> dict[str, Any]:
+def _result_view(call: dict[str, Any], subagent: int | None = None) -> dict[str, Any]:
     result = call.get("result") or {}
     status = call["status"]
-    view = {**_call_view(call), "result_status": result.get("status")}
+    view = {**_call_view(call, subagent), "result_status": result.get("status")}
     if status in {"FAILED", "INTERRUPTED"}:
         view["error"] = {"status": result.get("status"), "category": classify_error(result.get("status")), "detail": result.get("detail")}
     elif status in {"DENIED", "CANCELLED"}:
@@ -921,6 +949,7 @@ def _compact(value: Any, depth: int = 0) -> Any:
 def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
     run_id = run["run_id"]
     calls = _run_calls(run, cfg)
+    labels = _subagent_labels(run)
     pending = [call for call in calls if call["status"] == "PENDING_APPROVAL"]
     if pending:
         new_requests = [call for call in pending if call["tool_call_id"] not in run["approval_requested_ids"]]
@@ -929,7 +958,7 @@ def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
             current["state"] = "AWAITING_APPROVAL"
             current["approval_requested_ids"] = sorted(set(current["approval_requested_ids"]) | {call["tool_call_id"] for call in new_requests})
 
-        _update(run_id, cfg, change, [("approval_request", _call_view(call)) for call in new_requests])
+        _update(run_id, cfg, change, [("approval_request", _call_view(call, labels.get(call["tool_call_id"]))) for call in new_requests])
         return False
     if run["state"] != "RUNNING":
         _update(run_id, cfg, lambda current: current.__setitem__("state", "RUNNING"))
@@ -938,7 +967,7 @@ def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
             continue
         if _cancel_checkpoint(run_id, cfg):
             return False
-        _emit_only(run_id, cfg, "tool_started", _call_view(call))
+        _emit_only(run_id, cfg, "tool_started", _call_view(call, labels.get(call["tool_call_id"])))
         try:
             run_tool_call(call["tool_call_id"], cfg=cfg, executed_by=f"run:{run_id}")
         except ToolRuntimeError:
@@ -954,7 +983,7 @@ def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
     failed = [call for call in round_calls if call["status"] in {"FAILED", "INTERRUPTED"}]
     if run.get("agent_round"):
         failed = []  # a failed action the model proposed goes back to the model, not to a question
-    events = [("tool_result", _result_view(call)) for call in unreported]
+    events = [("tool_result", _result_view(call, labels.get(call["tool_call_id"]))) for call in unreported]
     events.append(("tool_summary", {"round": run["round"], **summarize_tool_calls(calls)}))
 
     def record_round(current: dict[str, Any]) -> None:
@@ -1095,6 +1124,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     step = int(agent.get("step", 0))
     transcript = list(agent.get("transcript") or [])
     proposed_ids = list(agent.get("proposed_call_ids") or [])
+    children_state = list(agent.get("children") or [])
 
     def leave(reason: str | None = None) -> bool:
         """Hand over to the plain answer step, which reports routing and retrieval problems in its own words."""
@@ -1111,11 +1141,20 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
         by_id = {call["tool_call_id"]: call for call in _run_calls(run, cfg)}
         for item in pending:
             call = by_id.get(item["tool_call_id"])
-            if call is None or call["status"] not in {"EXECUTED", "FAILED", "DENIED", "CANCELLED", "INTERRUPTED"}:
+            if call is None or call["status"] not in FINISHED_CALL_STATES:
                 _update(run_id, cfg, lambda current: current.__setitem__("phase", "tools"))
                 return True
+        children = {child["delegate_call_id"]: child for child in agent.get("children") or []}
+        for item in pending:
+            call = by_id[item["tool_call_id"]]
+            if _is_started_delegate(call) and (children.get(call["tool_call_id"]) or {}).get("status") in {None, "RUNNING"}:
+                # The person allowed a subagent: it works its task before the chat's model sees any result.
+                return _start_subagent(run, call, children.get(call["tool_call_id"]), cfg)
+        for item in pending:
+            call = by_id[item["tool_call_id"]]
+            child = children.get(call["tool_call_id"]) if _is_started_delegate(call) else None
             transcript.append({"role": "tool", "call_id": item["id"], "name": item.get("name") or call["tool_name"],
-                               "content": agent_loop.render_tool_result(call)})
+                               "content": agent_loop.render_subagent_result(child) if child else agent_loop.render_tool_result(call)})
             _bind_cloned_repository(run, call, cfg)
 
     try:
@@ -1184,9 +1223,12 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             "model_usage": turn.get("model_usage"),
             "agent": {"steps": step, "tool_call_ids": proposed_ids, "tool_protocol": turn.get("tool_protocol")},
         }
+        if children_state:  # recorded only when a subagent ran, so other traces keep their shape
+            final["agent"]["subagents"] = _subagent_summary(children_state)
 
         def finish(current: dict[str, Any]) -> None:
-            current["agent"] = {"step": step, "transcript": transcript, "pending": [], "proposed_call_ids": proposed_ids, "final": final}
+            current["agent"] = {"step": step, "transcript": transcript, "pending": [], "proposed_call_ids": proposed_ids, "final": final,
+                                "children": children_state}
             current["agent_round"] = False
             current["phase"] = "answer"
 
@@ -1195,16 +1237,64 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
 
     transcript.append({"role": "assistant", "content": turn["text"], "tool_calls": [
         {"id": call["id"], "name": call["name"], "arguments": call["arguments"]} for call in turn["tool_calls"]]})
+    new_pending, events = _govern_proposals(run, turn["tool_calls"], transcript, reason=f"proposed by the model, step {step + 1}",
+                                            repo=repo, executed=executed, connectors=connectors, model_is_local=model_is_local, cfg=cfg)
+    new_ids = [item["tool_call_id"] for item in new_pending]
+    events.append(("agent_step", {"step": step + 1, "max_steps": step_limit, "proposed": len(turn["tool_calls"]),
+                                  "requested": len(new_ids), "tool_protocol": turn.get("tool_protocol")}))
+
+    def record_step(current: dict[str, Any]) -> None:
+        current["agent"] = {"step": step + 1, "transcript": transcript, "pending": new_pending,
+                            "proposed_call_ids": proposed_ids + new_ids, "children": children_state}
+        current["state"] = "RUNNING"
+        if new_ids:
+            current["tool_call_ids"] = current["tool_call_ids"] + new_ids
+            current["round_call_ids"] = new_ids
+            current["round"] = current["round"] + 1
+            current["agent_round"] = True
+            current["phase"] = "tools"
+        else:
+            current["phase"] = "agent"  # every proposal was refused; the model is told and tries again
+
+    _update(run_id, cfg, record_step, events)
+    return True
+
+
+def _govern_proposals(
+    run: dict[str, Any],
+    proposals: list[dict[str, Any]],
+    transcript: list[dict[str, Any]],
+    *,
+    reason: str,
+    repo: dict[str, Any] | None,
+    executed: list[dict[str, Any]],
+    connectors: list[dict[str, Any]],
+    model_is_local: bool,
+    cfg: Settings,
+    subagent: int | None = None,
+) -> tuple[list[dict[str, str]], list[tuple[str, dict[str, Any]]]]:
+    """Turn a model's proposals (the chat's or a subagent's) into governed calls on this run.
+
+    Refusals go back into `transcript` for the model to read. A subagent's proposals pass the same
+    validation and the same approval gate as the chat model's; it cannot start another subagent.
+    """
+    run_id = run["run_id"]
     new_pending: list[dict[str, str]] = []
     events: list[tuple[str, dict[str, Any]]] = []
-    for proposal in turn["tool_calls"]:
+    delegates = sum(1 for call in _run_calls(run, cfg) if call["tool_name"] == "agent.delegate")
+    for proposal in proposals:
         arguments, refusal = (None, proposal["error"]) if proposal.get("error") else agent_loop.validate_proposal(
-            proposal["name"], proposal["arguments"], repo=repo, executed=executed, connectors=connectors)
+            proposal["name"], proposal["arguments"], repo=repo, executed=executed, connectors=connectors, subagent=subagent is not None)
+        if refusal is None and proposal["name"] == "agent.delegate":
+            if delegates >= agent_loop.MAX_SUBAGENTS_PER_RUN:
+                refusal = f"at most {agent_loop.MAX_SUBAGENTS_PER_RUN} subagents per message; continue with what you have."
+            else:
+                delegates += 1
         record = None
         if refusal is None:
             try:
                 record = request_tool_call(agent_loop.governed_tool_name(proposal["name"], connectors), arguments, cfg=cfg, requested_by="model",
-                                           reason=f"proposed by the model, step {step + 1}", run_id=run_id)["tool_call"]
+                                           reason=reason, run_id=run_id)["tool_call"]
             except ToolRuntimeError as exc:
                 refusal = f"{exc.status}: {exc.detail}"
         if record is None:
@@ -1222,14 +1312,147 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             record = approve_tool_call(record["tool_call_id"], cfg=cfg, approved_by="policy:auto-local-read-only",
                                        expected_arguments_sha256=record["arguments_sha256"])["tool_call"]
         new_pending.append({"id": proposal["id"], "tool_call_id": record["tool_call_id"], "name": proposal["name"]})
-        events.append(("tool_call", _call_view(record)))
+        events.append(("tool_call", _call_view(record, subagent)))
+    return new_pending, events
+
+
+def _is_started_delegate(call: dict[str, Any]) -> bool:
+    return call["tool_name"] == "agent.delegate" and call["status"] == "EXECUTED" \
+        and (call.get("result") or {}).get("status") == "SUBAGENT_STARTED"
+
+
+def _subagent_summary(children: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Provenance for the answer trace: which subagents ran and what they requested; never the task text."""
+    return [{"child_id": child["child_id"], "n": child["n"], "delegate_call_id": child["delegate_call_id"],
+             "task_sha256": hashlib.sha256(str(child.get("task") or "").encode("utf-8")).hexdigest(),
+             "steps": child.get("step", 0), "tool_call_ids": list(child.get("proposed_call_ids") or []), "status": child.get("status")}
+            for child in children]
+
+
+def _start_subagent(run: dict[str, Any], call: dict[str, Any], child: dict[str, Any] | None, cfg: Settings) -> bool:
+    """Make the subagent of an executed agent.delegate the run's active one (creating it the first time)."""
+    children = list((run.get("agent") or {}).get("children") or [])
+    events: list[tuple[str, dict[str, Any]]] = []
+    if child is None:
+        result = call.get("result") or {}
+        task = str(result.get("task") or (call.get("arguments") or {}).get("task") or "")
+        child = {"child_id": str(result.get("child_id") or call["tool_call_id"]), "n": len(children) + 1,
+                 "delegate_call_id": call["tool_call_id"], "task": task, "step": 0, "transcript": [], "pending": [],
+                 "proposed_call_ids": [], "status": "RUNNING", "answer": None}
+        children.append(child)
+        events.append(("subagent", {"child_id": child["child_id"], "n": child["n"], "status": "STARTED",
+                                    "delegate_call_id": call["tool_call_id"], "task_preview": task[:300]}))
+
+    def change(current: dict[str, Any]) -> None:
+        current["agent"] = {**(current.get("agent") or {}), "children": children, "active_child": child["child_id"]}
+        current["state"] = "RUNNING"
+        current["phase"] = "subagent"
+
+    _update(run["run_id"], cfg, change, events)
+    return True
+
+
+def _end_subagent(run: dict[str, Any], child: dict[str, Any], status: str, answer: str, cfg: Settings,
+                  events: list[tuple[str, dict[str, Any]]] | None = None) -> bool:
+    done = {**child, "status": status, "answer": answer, "pending": []}
+
+    def change(current: dict[str, Any]) -> None:
+        agent = dict(current.get("agent") or {})
+        agent["children"] = [done if row["child_id"] == child["child_id"] else row for row in agent.get("children") or []]
+        agent["active_child"] = None
+        current["agent"] = agent
+        current["state"] = "RUNNING"
+        current["phase"] = "agent"  # the chat's model now reads the subagent's answer
+
+    _update(run["run_id"], cfg, change, (events or []) + [("subagent", {
+        "child_id": child["child_id"], "n": child["n"], "status": status, "steps": done.get("step", 0),
+        "tool_call_ids": list(done.get("proposed_call_ids") or []), "answer_preview": answer[:600]})])
+    return True
+
+
+def _phase_subagent(run: dict[str, Any], cfg: Settings) -> bool:
+    """One subagent step, inside the parent run: the same route, the same tools (but agent.delegate), the same gate.
+
+    The subagent sees only its task and its own tool results. Its proposals become calls on this run, so their
+    approval cards appear in the chat like any other. When it answers, the chat's model gets that answer as the
+    agent.delegate result, fenced as untrusted data.
+    """
+    run_id = run["run_id"]
+    options = run.get("options", {})
+    agent = run.get("agent") or {}
+    child = next((row for row in agent.get("children") or [] if row["child_id"] == agent.get("active_child")), None)
+    if child is None or child.get("status") != "RUNNING":
+        _update(run_id, cfg, lambda current: current.__setitem__("phase", "agent"))
+        return True
+    child = dict(child)
+    step = int(child.get("step", 0))
+    transcript = list(child.get("transcript") or [])
+    pending = list(child.get("pending") or [])
+    if pending:
+        by_id = {call["tool_call_id"]: call for call in _run_calls(run, cfg)}
+        if any((by_id.get(item["tool_call_id"]) or {}).get("status") not in FINISHED_CALL_STATES for item in pending):
+            _update(run_id, cfg, lambda current: current.__setitem__("phase", "tools"))
+            return True
+        for item in pending:
+            call = by_id[item["tool_call_id"]]
+            transcript.append({"role": "tool", "call_id": item["id"], "name": item.get("name") or call["tool_name"],
+                               "content": agent_loop.render_tool_result(call)})
+            _bind_cloned_repository(run, call, cfg)
+        child["transcript"], child["pending"] = transcript, []
+    try:
+        route = plan_model_route(
+            task_type="conversation",
+            preferred_provider=options.get("model_provider"),
+            preferred_model=options.get("model_name"),
+            allow_live=bool(options.get("allow_live")),
+            require_offline=bool(options.get("require_offline")),
+            system_offline=bool(options.get("system_offline")),
+            cfg=cfg,
+        )
+    except (ModelRoutingError, ModelProviderError) as exc:
+        return _end_subagent(run, child, "STOPPED", f"The subagent could not reach its model: {getattr(exc, 'status', type(exc).__name__)}.", cfg)
+    if route["status"] != "MODEL_ROUTE_READY" or not supports_tool_calls(route["selected_provider"]):
+        return _end_subagent(run, child, "STOPPED", f"The subagent could not reach its model: {route.get('selection_reason')}.", cfg)
+    selected_spec = MODEL_PROVIDER_SPECS.get(route["selected_provider"])
+    model_is_local = selected_spec is not None and selected_spec.locality == "local"
+    conversation = get_conversation(run["conversation_id"], cfg) or {"turns": []}
+    repo = conversation.get("repo") or None
+    connectors = mcp_agent_tools(list(options.get("connectors") or []), cfg)
+    executed = [call for call in _run_calls(run, cfg) if call["status"] == "EXECUTED"]
+    exhausted = step >= agent_loop.MAX_SUBAGENT_STEPS
+    messages = agent_loop.build_subagent_messages(child["task"], transcript=transcript, budget_exhausted=exhausted, repo=repo)
+    try:
+        turn = generate_turn(
+            messages,
+            [] if exhausted else agent_loop.agent_tool_specs(repo, connectors, subagent=True),
+            model_provider=route["selected_provider"],
+            model_name=route["selected_model"],
+            cfg=cfg,
+        )
+    except ModelProviderError as exc:
+        # The chat's model is told the subagent failed and decides what to do; the run goes on.
+        return _end_subagent(run, child, "STOPPED", f"The subagent's model failed: {exc.status}.", cfg)
+    if not turn["tool_calls"] or exhausted:
+        if turn["text"]:
+            return _end_subagent(run, child, "FINISHED", turn["text"], cfg)
+        return _end_subagent(run, child, "STOPPED", "The subagent gave no answer within its step limit.", cfg)
+
+    transcript.append({"role": "assistant", "content": turn["text"], "tool_calls": [
+        {"id": call["id"], "name": call["name"], "arguments": call["arguments"]} for call in turn["tool_calls"]]})
+    new_pending, events = _govern_proposals(run, turn["tool_calls"], transcript, reason=f"proposed by subagent {child['n']}, step {step + 1}",
+                                            repo=repo, executed=executed, connectors=connectors, model_is_local=model_is_local,
+                                            cfg=cfg, subagent=int(child["n"]))
     new_ids = [item["tool_call_id"] for item in new_pending]
-    events.append(("agent_step", {"step": step + 1, "max_steps": step_limit, "proposed": len(turn["tool_calls"]),
-                                  "requested": len(new_ids), "tool_protocol": turn.get("tool_protocol")}))
+    child.update(step=step + 1, transcript=transcript, pending=new_pending,
+                 proposed_call_ids=list(child.get("proposed_call_ids") or []) + new_ids)
+    events.append(("subagent", {"child_id": child["child_id"], "n": child["n"], "status": "STEP", "step": step + 1,
+                                "max_steps": agent_loop.MAX_SUBAGENT_STEPS, "proposed": len(turn["tool_calls"]),
+                                "requested": len(new_ids), "tool_call_ids": new_ids}))
 
     def record_step(current: dict[str, Any]) -> None:
-        current["agent"] = {"step": step + 1, "transcript": transcript, "pending": new_pending,
-                            "proposed_call_ids": proposed_ids + new_ids}
+        current_agent = dict(current.get("agent") or {})
+        current_agent["children"] = [child if row["child_id"] == child["child_id"] else row for row in current_agent.get("children") or []]
+        current["agent"] = current_agent
         current["state"] = "RUNNING"
         if new_ids:
             current["tool_call_ids"] = current["tool_call_ids"] + new_ids
@@ -1237,8 +1460,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             current["round"] = current["round"] + 1
             current["agent_round"] = True
             current["phase"] = "tools"
-        else:
-            current["phase"] = "agent"  # every proposal was refused; the model is told and tries again
+        # else every proposal was refused; the phase stays "subagent" and it tries again
 
     _update(run_id, cfg, record_step, events)
     return True
