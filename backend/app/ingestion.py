@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -328,12 +329,39 @@ def ingest_folder(folder: Path, cfg: Settings = settings) -> dict[str, Any]:
     }
 
 
+_RECORD_CACHE: dict[str, tuple[tuple[int, int, int], list[dict[str, Any]]]] = {}
+_RECORD_CACHE_LOCK = threading.Lock()
+
+
+def _read_records(path: Path) -> list[dict[str, Any]]:
+    """The manifest or chunk list, parsed once per version of the file.
+
+    write_json replaces the file atomically, so any write changes its inode, mtime or size and the next read parses
+    it again. Each caller gets its own list of shallow-copied records, so setting a key on one never reaches the
+    cache or another caller.
+    """
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return []
+    key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    with _RECORD_CACHE_LOCK:
+        cached = _RECORD_CACHE.get(str(path))
+    if cached is None or cached[0] != key:
+        records = read_json(path, [])
+        records = records if isinstance(records, list) else []
+        cached = (key, records)
+        with _RECORD_CACHE_LOCK:
+            _RECORD_CACHE[str(path)] = cached
+    return [dict(record) if isinstance(record, dict) else record for record in cached[1]]
+
+
 def get_sources(cfg: Settings = settings) -> list[dict[str, Any]]:
-    return read_json(cfg.processed_dir / MANIFEST_NAME, [])
+    return _read_records(cfg.processed_dir / MANIFEST_NAME)
 
 
 def get_chunks(cfg: Settings = settings) -> list[dict[str, Any]]:
-    return read_json(cfg.processed_dir / CHUNKS_NAME, [])
+    return _read_records(cfg.processed_dir / CHUNKS_NAME)
 
 
 def reindex_sources(cfg: Settings = settings) -> dict[str, Any]:

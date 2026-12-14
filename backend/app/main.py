@@ -666,7 +666,8 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         content = await read_limited_upload(upload, cfg.max_upload_bytes)
         target.write_bytes(content)
         try:
-            return ingest_file(target, cfg)
+            # Parsing and indexing are blocking work: keep them off the event loop so other requests are served.
+            return await run_in_threadpool(ingest_file, target, cfg)
         except (ParseError, IngestLimitError) as exc:
             target.unlink(missing_ok=True)
             raise api_error(exc.status, str(exc), status_code=422, filename=safe_name) from exc
