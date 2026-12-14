@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 from typing import Any
 
 from .config import Settings, settings
@@ -205,40 +206,82 @@ def get_semantic_store_status(chunks: list[dict[str, Any]], cfg: Settings = sett
     }
 
 
-def query_semantic_store(query: str, store: dict[str, Any], *, top_k: int) -> list[dict[str, Any]]:
+class PreparedSemanticStore:
+    """The parts of a semantic store every query needs, computed once per store instead of once per question:
+    each usable entry's chunk, embedding as a sparse dict, and token sets, plus search-token document frequencies.
+    The values and their order are exactly what the per-query loop used to build."""
+
+    def __init__(self, store: dict[str, Any]) -> None:
+        entries = [entry for entry in store.get("entries", []) if isinstance(entry, dict)]
+        self.entry_count = len(entries)
+        frequency: dict[str, int] = {}
+        for entry in entries:
+            search_tokens = entry.get("search_tokens", entry.get("tokens", []))
+            if not isinstance(search_tokens, list):
+                continue
+            for token in set(search_tokens):
+                frequency[str(token)] = frequency.get(str(token), 0) + 1
+        self.search_document_frequency = frequency
+        usable: list[tuple[dict[str, Any], dict[str, float], set[Any], set[Any]]] = []
+        for entry in entries:
+            chunk = entry.get("chunk")
+            embedding = entry.get("embedding")
+            tokens = entry.get("tokens", [])
+            search_tokens = entry.get("search_tokens", tokens)
+            if not isinstance(chunk, dict) or not isinstance(embedding, list):
+                continue
+            if not isinstance(tokens, list) or not isinstance(search_tokens, list):
+                continue
+            usable.append(
+                (chunk, {str(index): float(value) for index, value in enumerate(embedding) if value}, set(search_tokens), set(tokens))
+            )
+        self.entries = usable
+
+
+_LOADED_STORE: dict[str, tuple[tuple[int, int, int], dict[str, Any], PreparedSemanticStore]] = {}
+_LOADED_STORE_LOCK = threading.Lock()
+
+
+def load_semantic_store_prepared(cfg: Settings = settings) -> tuple[dict[str, Any], PreparedSemanticStore] | None:
+    """load_semantic_store plus its prepared form, parsed once per version of the file (keyed on inode, mtime and
+    size; build_semantic_store replaces the file atomically, so a rebuild is loaded again)."""
+    path = semantic_store_path(cfg)
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    with _LOADED_STORE_LOCK:
+        cached = _LOADED_STORE.get(str(path))
+    if cached is not None and cached[0] == key:
+        return cached[1], cached[2]
+    store = load_semantic_store(cfg)
+    if store is None:
+        return None
+    prepared = PreparedSemanticStore(store)
+    with _LOADED_STORE_LOCK:
+        _LOADED_STORE[str(path)] = (key, store, prepared)
+    return store, prepared
+
+
+def query_semantic_store(
+    query: str, store: dict[str, Any], *, top_k: int, prepared: PreparedSemanticStore | None = None
+) -> list[dict[str, Any]]:
+    prepared = prepared or PreparedSemanticStore(store)
     query_embedding = embed_text(query)
+    query_vector = {str(index): value for index, value in enumerate(query_embedding) if value}
     q_tokens = set(tokenize(query))
     q_search_tokens = set(semantic_search_tokens(query))
-    entries = [entry for entry in store.get("entries", []) if isinstance(entry, dict)]
-    search_document_frequency: dict[str, int] = {}
-    for entry in entries:
-        search_tokens = entry.get("search_tokens", entry.get("tokens", []))
-        if not isinstance(search_tokens, list):
-            continue
-        for token in set(search_tokens):
-            search_document_frequency[str(token)] = search_document_frequency.get(str(token), 0) + 1
-    query_weight_total = sum(
-        1 / max(1, search_document_frequency.get(token, len(entries) + 1))
-        for token in q_search_tokens
-    )
+    search_document_frequency = prepared.search_document_frequency
+    absent = prepared.entry_count + 1
+    query_weight_total = sum(1 / max(1, search_document_frequency.get(token, absent)) for token in q_search_tokens)
     scored: list[dict[str, Any]] = []
-    for entry in entries:
-        chunk = entry.get("chunk")
-        embedding = entry.get("embedding")
-        tokens = entry.get("tokens", [])
-        search_tokens = entry.get("search_tokens", tokens)
-        if not isinstance(chunk, dict) or not isinstance(embedding, list):
-            continue
-        if not isinstance(tokens, list) or not isinstance(search_tokens, list):
-            continue
-        matched_terms = sorted(q_search_tokens.intersection(set(search_tokens)))
+    for chunk, embedding, search_tokens, tokens in prepared.entries:
+        matched_terms = sorted(q_search_tokens.intersection(search_tokens))
         if not matched_terms:
             continue
-        semantic_score = cosine_similarity(
-            {str(index): value for index, value in enumerate(query_embedding) if value},
-            {str(index): float(value) for index, value in enumerate(embedding) if value},
-        )
-        matched_term_weight = sum(1 / max(1, search_document_frequency.get(term, len(entries) + 1)) for term in matched_terms)
+        semantic_score = cosine_similarity(query_vector, embedding)
+        matched_term_weight = sum(1 / max(1, search_document_frequency.get(term, absent)) for term in matched_terms)
         matched_term_score = matched_term_weight / max(query_weight_total, 1)
         score = (SEMANTIC_VECTOR_WEIGHT * semantic_score) + (SEMANTIC_MATCHED_TERM_WEIGHT * matched_term_score)
         if score < MIN_SEMANTIC_SCORE:
@@ -249,7 +292,7 @@ def query_semantic_store(query: str, store: dict[str, Any], *, top_k: int) -> li
         item["matched_term_score"] = round(matched_term_score, 6)
         item["retrieval_strategy"] = STORE_VERSION
         item["matched_terms"] = matched_terms[:20]
-        item["exact_matched_terms"] = sorted(q_tokens.intersection(set(tokens)))[:20]
+        item["exact_matched_terms"] = sorted(q_tokens.intersection(tokens))[:20]
         scored.append(item)
     return sorted(
         scored,

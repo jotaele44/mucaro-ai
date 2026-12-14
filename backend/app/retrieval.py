@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from typing import Any
 
 from .config import Settings, settings
 from .ingestion import get_chunks
-from .semantic_store import load_semantic_store, query_semantic_store
+from .semantic_store import load_semantic_store_prepared, query_semantic_store
 from .utils import tokenize
 from .vector_index import (
     cosine_similarity,
     fingerprint_chunks,
-    load_persistent_index,
+    load_persistent_index_prepared,
     tfidf_vector,
     tfidf_vectors,
 )
@@ -79,6 +80,118 @@ def _normalize_chunks(chunks: list[dict[str, Any]], warnings: list[str]) -> list
     return normalized_chunks
 
 
+_MISSING_INDEX = ("__missing_chunk_index__",)
+
+
+class _Corpus:
+    """Everything retrieval derives from the library alone, computed once per library version.
+
+    Built from the same _normalize_chunk checks as before (same warnings, same order). Only the four fields that
+    normalisation and fingerprinting read are kept; each result is still built from the caller's own chunk dict, so
+    every other field stays current. Token lists, counters, TF-IDF vectors and BM25 statistics are computed on first
+    use by the strategy that needs them.
+    """
+
+    def __init__(self, chunks: list[dict[str, Any]]) -> None:
+        warnings: list[str] = []
+        positions: list[int] = []
+        fields: list[tuple[str, str, str, int]] = []
+        seen_chunk_ids: set[str] = set()
+        for index, raw_chunk in enumerate(chunks):
+            chunk = _normalize_chunk(raw_chunk, index, warnings)
+            if chunk is None:
+                continue
+            chunk_id = chunk["chunk_id"]
+            if chunk_id in seen_chunk_ids:
+                warnings.append(f"DUPLICATE_CHUNK_ID:chunk_id={chunk_id}")
+            seen_chunk_ids.add(chunk_id)
+            positions.append(index)
+            fields.append((chunk_id, chunk["source_id"], chunk["text"], chunk["chunk_index"]))
+        self.warnings = tuple(warnings)
+        self.positions = tuple(positions)
+        self.fields = tuple(fields)
+        self._fingerprint_source = [
+            {"chunk_id": c.get("chunk_id", ""), "source_id": c.get("source_id", ""), "chunk_index": c.get("chunk_index"), "text": c.get("text", "")}
+            for c in chunks
+        ]
+        self._lock = threading.Lock()
+        self._tokens: list[list[str]] | None = None
+        self._counts: list[Counter[str]] | None = None
+        self._tfidf: tuple[list[dict[str, float]], dict[str, float]] | None = None
+        self._bm25: tuple[list[int], float, Counter[str]] | None = None
+        self._fingerprint: str | None = None
+
+    def tokens(self) -> list[list[str]]:
+        if self._tokens is None:
+            self._tokens = [tokenize(text) for _, _, text, _ in self.fields]
+        return self._tokens
+
+    def counts(self) -> list[Counter[str]]:
+        if self._counts is None:
+            self._counts = [Counter(tokens) for tokens in self.tokens()]
+        return self._counts
+
+    def tfidf(self) -> tuple[list[dict[str, float]], dict[str, float]]:
+        if self._tfidf is None:
+            self._tfidf = tfidf_vectors(self.tokens())
+        return self._tfidf
+
+    def bm25(self) -> tuple[list[int], float, Counter[str]]:
+        if self._bm25 is None:
+            tokenized = self.tokens()
+            doc_lengths = [len(tokens) for tokens in tokenized]
+            avg_doc_length = sum(doc_lengths) / len(doc_lengths) if doc_lengths else 0.0
+            document_frequencies: Counter[str] = Counter()
+            for tokens in tokenized:
+                document_frequencies.update(set(tokens))
+            self._bm25 = (doc_lengths, avg_doc_length, document_frequencies)
+        return self._bm25
+
+    def fingerprint(self) -> str:
+        if self._fingerprint is None:
+            self._fingerprint = fingerprint_chunks(self._fingerprint_source)
+        return self._fingerprint
+
+    def item(self, chunks: list[dict[str, Any]], entry: int) -> dict[str, Any]:
+        """The normalized chunk for entry, exactly as _normalize_chunk would build it from the caller's dict."""
+        normalized = dict(chunks[self.positions[entry]])
+        chunk_id, source_id, text, chunk_index = self.fields[entry]
+        normalized["chunk_id"] = chunk_id
+        normalized["source_id"] = source_id
+        normalized["text"] = text
+        normalized["chunk_index"] = chunk_index
+        return normalized
+
+
+_CORPUS_CACHE: OrderedDict[tuple, _Corpus] = OrderedDict()
+_CORPUS_CACHE_SIZE = 4
+_CORPUS_CACHE_LOCK = threading.Lock()
+
+
+def _corpus(chunks: list[dict[str, Any]]) -> _Corpus:
+    """The cached corpus for this exact library content (compared by value, not only by hash)."""
+    try:
+        key = tuple(
+            (c.get("chunk_id"), c.get("source_id"), c.get("chunk_index", _MISSING_INDEX), c.get("text"))
+            if isinstance(c, dict) else (None, None, None, None)
+            for c in chunks
+        )
+        hash(key)
+    except TypeError:  # an unhashable field: compute without caching
+        return _Corpus(chunks)
+    with _CORPUS_CACHE_LOCK:
+        corpus = _CORPUS_CACHE.get(key)
+        if corpus is not None:
+            _CORPUS_CACHE.move_to_end(key)
+            return corpus
+    corpus = _Corpus(chunks)
+    with _CORPUS_CACHE_LOCK:
+        _CORPUS_CACHE[key] = corpus
+        while len(_CORPUS_CACHE) > _CORPUS_CACHE_SIZE:
+            _CORPUS_CACHE.popitem(last=False)
+    return corpus
+
+
 def _validate_inputs(query: str, top_k: int) -> dict[str, Any] | None:
     if not query.strip():
         raise RetrievalError("ERROR_EMPTY_QUERY")
@@ -115,36 +228,34 @@ def _prepare_chunks(
     query: str,
     chunks: list[dict[str, Any]] | None,
     top_k: int,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
+) -> tuple[dict[str, Any] | None, _Corpus | None, list[dict[str, Any]], list[str]]:
     validation_error = _validate_inputs(query, top_k)
     if validation_error is not None:
-        return validation_error, [], []
+        return validation_error, None, [], []
     chunks = get_chunks() if chunks is None else chunks
     if not chunks:
-        return _error("ERROR_NO_SOURCES", query), [], []
-    warnings: list[str] = []
-    normalized_chunks = _normalize_chunks(chunks, warnings)
-    if not normalized_chunks:
-        return _error("ERROR_NO_VALID_CHUNKS", query, warnings=warnings), [], warnings
-    return None, normalized_chunks, warnings
+        return _error("ERROR_NO_SOURCES", query), None, [], []
+    corpus = _corpus(chunks)
+    warnings = list(corpus.warnings)
+    if not corpus.fields:
+        return _error("ERROR_NO_VALID_CHUNKS", query, warnings=warnings), None, [], warnings
+    return None, corpus, chunks, warnings
 
 
 def lexical_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top_k: int = 5) -> dict[str, Any]:
-    early_result, normalized_chunks, warnings = _prepare_chunks(query, chunks, top_k)
+    early_result, corpus, chunks, warnings = _prepare_chunks(query, chunks, top_k)
     if early_result is not None:
         return early_result
     q_tokens = tokenize(query)
     q_counts = Counter(q_tokens)
     scored: list[dict[str, Any]] = []
-    for chunk in normalized_chunks:
-        c_tokens = tokenize(str(chunk.get("text", "")))
+    for entry, (c_tokens, c_counts) in enumerate(zip(corpus.tokens(), corpus.counts(), strict=True)):
         if not c_tokens:
             continue
-        c_counts = Counter(c_tokens)
         score = _lexical_score(q_counts, c_counts)
         if score <= 0:
             continue
-        item = dict(chunk)
+        item = corpus.item(chunks, entry)
         item["score"] = round(score, 6)
         item["retrieval_strategy"] = "lexical_v2"
         item["matched_terms"] = sorted(set(q_counts).intersection(c_counts))[:20]
@@ -158,19 +269,18 @@ def lexical_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, 
 
 
 def vector_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top_k: int = 5) -> dict[str, Any]:
-    early_result, normalized_chunks, warnings = _prepare_chunks(query, chunks, top_k)
+    early_result, corpus, chunks, warnings = _prepare_chunks(query, chunks, top_k)
     if early_result is not None:
         return early_result
     q_tokens = tokenize(query)
-    tokenized_chunks = [tokenize(str(chunk.get("text", ""))) for chunk in normalized_chunks]
-    chunk_vectors, idf = tfidf_vectors(tokenized_chunks)
+    chunk_vectors, idf = corpus.tfidf()
     query_vector = tfidf_vector(q_tokens, idf)
     scored: list[dict[str, Any]] = []
-    for chunk, c_tokens, chunk_vector in zip(normalized_chunks, tokenized_chunks, chunk_vectors, strict=True):
+    for entry, (c_tokens, chunk_vector) in enumerate(zip(corpus.tokens(), chunk_vectors, strict=True)):
         score = cosine_similarity(query_vector, chunk_vector)
         if score <= 0:
             continue
-        item = dict(chunk)
+        item = corpus.item(chunks, entry)
         item["score"] = round(score, 6)
         item["retrieval_strategy"] = "vector_tfidf_v1"
         item["matched_terms"] = sorted(set(q_tokens).intersection(c_tokens))[:20]
@@ -184,23 +294,18 @@ def vector_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, t
 
 
 def bm25_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top_k: int = 5) -> dict[str, Any]:
-    early_result, normalized_chunks, warnings = _prepare_chunks(query, chunks, top_k)
+    early_result, corpus, chunks, warnings = _prepare_chunks(query, chunks, top_k)
     if early_result is not None:
         return early_result
     q_tokens = tokenize(query)
-    tokenized_chunks = [tokenize(str(chunk.get("text", ""))) for chunk in normalized_chunks]
-    doc_lengths = [len(tokens) for tokens in tokenized_chunks]
-    avg_doc_length = sum(doc_lengths) / len(doc_lengths) if doc_lengths else 0.0
+    tokenized_chunks = corpus.tokens()
+    doc_lengths, avg_doc_length, document_frequencies = corpus.bm25()
     document_count = len(tokenized_chunks)
-    document_frequencies: Counter[str] = Counter()
-    for tokens in tokenized_chunks:
-        document_frequencies.update(set(tokens))
 
     scored: list[dict[str, Any]] = []
-    for chunk, c_tokens, doc_length in zip(normalized_chunks, tokenized_chunks, doc_lengths, strict=True):
+    for entry, (c_tokens, c_counts, doc_length) in enumerate(zip(tokenized_chunks, corpus.counts(), doc_lengths, strict=True)):
         if not c_tokens or avg_doc_length <= 0:
             continue
-        c_counts = Counter(c_tokens)
         score = 0.0
         for term in sorted(set(q_tokens)):
             term_frequency = c_counts.get(term, 0)
@@ -212,7 +317,7 @@ def bm25_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top
             score += idf * ((term_frequency * (BM25_K1 + 1)) / denominator)
         if score <= 0:
             continue
-        item = dict(chunk)
+        item = corpus.item(chunks, entry)
         item["score"] = round(score, 6)
         item["bm25_score"] = round(score, 6)
         item["retrieval_strategy"] = "bm25_v1"
@@ -227,23 +332,21 @@ def bm25_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top
 
 
 def hybrid_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top_k: int = 5) -> dict[str, Any]:
-    early_result, normalized_chunks, warnings = _prepare_chunks(query, chunks, top_k)
+    early_result, corpus, chunks, warnings = _prepare_chunks(query, chunks, top_k)
     if early_result is not None:
         return early_result
     q_tokens = tokenize(query)
     q_counts = Counter(q_tokens)
-    tokenized_chunks = [tokenize(str(chunk.get("text", ""))) for chunk in normalized_chunks]
-    chunk_vectors, idf = tfidf_vectors(tokenized_chunks)
+    chunk_vectors, idf = corpus.tfidf()
     query_vector = tfidf_vector(q_tokens, idf)
     scored: list[dict[str, Any]] = []
-    for chunk, c_tokens, chunk_vector in zip(normalized_chunks, tokenized_chunks, chunk_vectors, strict=True):
-        c_counts = Counter(c_tokens)
+    for entry, (c_tokens, c_counts, chunk_vector) in enumerate(zip(corpus.tokens(), corpus.counts(), chunk_vectors, strict=True)):
         lexical_score = _lexical_score(q_counts, c_counts)
         vector_score = cosine_similarity(query_vector, chunk_vector)
         if lexical_score <= 0 and vector_score <= 0:
             continue
         score = (0.45 * lexical_score) + (0.55 * vector_score)
-        item = dict(chunk)
+        item = corpus.item(chunks, entry)
         item["score"] = round(score, 6)
         item["lexical_score"] = round(lexical_score, 6)
         item["vector_score"] = round(vector_score, 6)
@@ -271,40 +374,30 @@ def persistent_retrieve(
     chunks = get_chunks(cfg) if chunks is None else chunks
     if not chunks:
         return _error("ERROR_NO_SOURCES", query)
-    index = load_persistent_index(cfg)
-    if index is None:
+    loaded = load_persistent_index_prepared(cfg)
+    if loaded is None:
         return _error("ERROR_PERSISTENT_INDEX_MISSING", query, warnings=["RUN_INGEST_TO_BUILD_INDEX"])
-    expected_fingerprint = fingerprint_chunks(chunks)
-    if index.get("chunks_fingerprint") != expected_fingerprint:
+    index, prepared_entries, idf = loaded
+    if index.get("chunks_fingerprint") != _corpus(chunks).fingerprint():
         return _error("ERROR_PERSISTENT_INDEX_STALE", query, warnings=["RUN_INGEST_TO_REBUILD_INDEX"])
 
-    idf = index.get("idf", {})
     entries = index.get("entries", [])
-    if not isinstance(idf, dict) or not isinstance(entries, list) or not entries:
+    if not isinstance(index.get("idf", {}), dict) or not isinstance(entries, list) or not entries:
         return _error("ERROR_PERSISTENT_INDEX_EMPTY", query)
 
     q_tokens = tokenize(query)
-    query_vector = tfidf_vector(q_tokens, {str(term): float(value) for term, value in idf.items()})
+    query_vector = tfidf_vector(q_tokens, idf)
+    q_token_set = set(q_tokens)
     scored: list[dict[str, Any]] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        chunk = entry.get("chunk")
-        vector = entry.get("vector")
-        tokens = entry.get("tokens", [])
-        if not isinstance(chunk, dict) or not isinstance(vector, dict):
-            continue
-        vector_score = cosine_similarity(
-            query_vector,
-            {str(term): float(value) for term, value in vector.items()},
-        )
+    for chunk, vector, token_set in prepared_entries:
+        vector_score = cosine_similarity(query_vector, vector)
         if vector_score <= 0:
             continue
         item = dict(chunk)
         item["score"] = round(vector_score, 6)
         item["vector_score"] = round(vector_score, 6)
         item["retrieval_strategy"] = "persistent_tfidf_v1"
-        item["matched_terms"] = sorted(set(q_tokens).intersection(set(tokens)))[:20] if isinstance(tokens, list) else []
+        item["matched_terms"] = sorted(q_token_set.intersection(token_set))[:20] if token_set is not None else []
         scored.append(item)
     if not scored:
         return _error("ERROR_NO_RETRIEVAL_CONTEXT", query, warnings=list(index.get("warnings", [])))
@@ -328,17 +421,17 @@ def semantic_retrieve(
     chunks = get_chunks(cfg) if chunks is None else chunks
     if not chunks:
         return _error("ERROR_NO_SOURCES", query)
-    store = load_semantic_store(cfg)
-    if store is None:
+    loaded = load_semantic_store_prepared(cfg)
+    if loaded is None:
         return _error("ERROR_SEMANTIC_STORE_MISSING", query, warnings=["RUN_SOURCES_REINDEX_TO_BUILD_SEMANTIC_STORE"])
-    expected_fingerprint = fingerprint_chunks(chunks)
-    if store.get("chunks_fingerprint") != expected_fingerprint:
+    store, prepared = loaded
+    if store.get("chunks_fingerprint") != _corpus(chunks).fingerprint():
         return _error("ERROR_SEMANTIC_STORE_STALE", query, warnings=["RUN_SOURCES_REINDEX_TO_REBUILD_SEMANTIC_STORE"])
     entries = store.get("entries", [])
     if not isinstance(entries, list) or not entries:
         return _error("ERROR_SEMANTIC_STORE_EMPTY", query)
 
-    scored = query_semantic_store(query, store, top_k=top_k)
+    scored = query_semantic_store(query, store, top_k=top_k, prepared=prepared)
     if not scored:
         return _error("ERROR_NO_RETRIEVAL_CONTEXT", query, warnings=list(store.get("warnings", [])))
     result: dict[str, Any] = {"status": "RETRIEVAL_OK", "query": query, "retrieved_chunks": scored}
