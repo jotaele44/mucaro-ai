@@ -13,10 +13,24 @@ from .config import parse_bool, settings
 SCHEMA_VERSION = 5
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """`with get_connection(...) as conn:` commits or rolls back like sqlite3, then also closes the connection.
+
+    sqlite3's own context manager only ends the transaction, which left every such connection open until garbage
+    collection. Code that manages a connection by hand (BEGIN IMMEDIATE ... COMMIT, then close()) is unaffected.
+    """
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def get_connection(sqlite_path: Path | None = None) -> sqlite3.Connection:
     path = sqlite_path or settings.sqlite_path
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30)
+    conn = sqlite3.connect(path, timeout=30, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -193,19 +207,29 @@ def _checked_identifiers(table: str, key_field: str | None = None) -> None:
 
 
 def upsert_payload(table: str, key_field: str, payload: dict[str, Any], sqlite_path: Path | None = None) -> None:
+    upsert_payloads(table, key_field, [payload], sqlite_path)
+
+
+def upsert_payloads(table: str, key_field: str, payloads: list[dict[str, Any]], sqlite_path: Path | None = None) -> int:
+    """Insert or replace many rows in one transaction (one commit, one fsync) instead of one per row."""
     _checked_identifiers(table, key_field)
-    key = payload[key_field]
+    if not payloads:
+        return 0
     with get_connection(sqlite_path) as conn:
         if table == "chunks":
-            conn.execute(
+            conn.executemany(
                 "INSERT OR REPLACE INTO chunks (chunk_id, source_id, payload_json) VALUES (?, ?, ?)",
-                (key, payload.get("source_id", ""), json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+                [
+                    (payload["chunk_id"], payload.get("source_id", ""), json.dumps(payload, ensure_ascii=False, sort_keys=True))
+                    for payload in payloads
+                ],
             )
         else:
-            conn.execute(
+            conn.executemany(
                 f"INSERT OR REPLACE INTO {table} ({key_field}, payload_json) VALUES (?, ?)",
-                (key, json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+                [(payload[key_field], json.dumps(payload, ensure_ascii=False, sort_keys=True)) for payload in payloads],
             )
+    return len(payloads)
 
 
 def list_payloads(table: str, sqlite_path: Path | None = None) -> list[dict[str, Any]]:

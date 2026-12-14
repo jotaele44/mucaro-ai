@@ -116,15 +116,34 @@ def _normalize_chunk(raw_chunk: dict[str, Any], fallback_index: int, warnings: l
     return chunk
 
 
+def _reusable_embeddings(cfg: Settings) -> dict[tuple[str, str], list[float]]:
+    """Embeddings already stored, keyed by (chunk_id, text). The embedding is a pure function of the text and the
+    model, so an unchanged chunk keeps its stored vector and a rebuild only embeds new or changed chunks."""
+    store = load_semantic_store(cfg)
+    if not store or store.get("embedding_model") != EMBEDDING_MODEL or store.get("embedding_dimensions") != EMBEDDING_DIMENSIONS:
+        return {}
+    reusable: dict[tuple[str, str], list[float]] = {}
+    for entry in store.get("entries") or []:
+        chunk = entry.get("chunk") if isinstance(entry, dict) else None
+        embedding = entry.get("embedding") if isinstance(entry, dict) else None
+        if isinstance(chunk, dict) and isinstance(embedding, list):
+            reusable[(str(chunk.get("chunk_id")), str(chunk.get("text", "")))] = embedding
+    return reusable
+
+
 def build_semantic_store(chunks: list[dict[str, Any]], cfg: Settings = settings) -> dict[str, Any]:
     cfg.ensure_dirs()
     warnings: list[str] = []
     entries: list[dict[str, Any]] = []
+    reusable = _reusable_embeddings(cfg)
     for fallback_index, raw_chunk in enumerate(chunks):
         chunk = _normalize_chunk(raw_chunk, fallback_index, warnings)
         if chunk is None:
             continue
-        embedding = embed_text(str(chunk.get("text", "")))
+        text = str(chunk.get("text", ""))
+        embedding = reusable.get((chunk["chunk_id"], text))
+        if embedding is None:
+            embedding = embed_text(text)
         if not any(embedding):
             warnings.append(f"SEMANTIC_STORE_SKIP_EMPTY_EMBEDDING:chunk_id={chunk['chunk_id']}")
             continue
