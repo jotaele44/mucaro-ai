@@ -3177,7 +3177,11 @@
         "backend/app/engine_cli.py",
         "schemas/model_manifest.schema.json",
         "backend/tests/test_model_store.py",
-        "backend/tests/test_model_download.py"
+        "backend/tests/test_model_download.py",
+        "frontend/src/components/ModelStore.jsx",
+        "frontend/src/modelPulls.js",
+        "frontend/tests/modelPulls.test.mjs",
+        "qa/rendered/rendered_qa.mjs"
       ],
       "dependencies": [],
       "positive_gate": null,
@@ -3187,7 +3191,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: the store (import, list, show, copy, remove) and pull from Hugging Face (resolve to a commit, https with Hugging Face hosts only, resume, size and sha256 check, CLI and API) are implemented. Pull is tested against a loopback stand-in for the Hub, not in CI against Hugging Face; one manual run against Hugging Face on 2026-12-15 pulled the 1,185,376-byte test model (interrupted, resumed, sha256 270cba1b... verified) and the Linux engine answered with it. Not done: the model manager screen in the app; gated or private repositories; models split across files; an interrupted multi-gigabyte pull on a real network."
+      "notes": "OPEN: the store (import, list, show, copy, remove) and pull from Hugging Face (resolve to a commit, https with Hugging Face hosts only, resume, size and sha256 check, CLI and API) are implemented. Pull is tested against a loopback stand-in for the Hub, not in CI against Hugging Face; one manual run against Hugging Face on 2026-12-15 pulled the 1,185,376-byte test model (interrupted, resumed, sha256 270cba1b... verified) and the Linux engine answered with it. The app's Settings has a model store panel (list, remove, download with progress, cancel, resume, delete partial downloads), covered by rendered QA with the download answered by the harness and run once by hand against Hugging Face in a browser on 2026-12-15; it has not been run inside the packaged macOS window. Not done: gated or private repositories; models split across files; an interrupted multi-gigabyte pull on a real network."
     },
     {
       "requirement_id": "SD-016",

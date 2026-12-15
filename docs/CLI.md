@@ -1435,7 +1435,9 @@ any model of useful size.
 Models are downloaded with `mucaro pull` (below) or imported from a file you already have. Pull is tested
 against a stand-in for Hugging Face in the test suite, and was run by hand against Hugging Face once, with a 1 MB
 test model (interrupted, continued, verified, then answered by the engine). A download of several gigabytes has
-not been tried. The app has no screen for pull yet.
+not been tried. In the app, the same download is under Settings, "Models on this device": it shows progress, can be
+cancelled and continued, and lists and removes stored models. That panel has not been run inside the packaged macOS
+window.
 
 ### Model store
 
