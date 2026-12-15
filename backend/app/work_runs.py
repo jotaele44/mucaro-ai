@@ -34,11 +34,12 @@ Guarantees (MOB F02-F04, F07-F09, F13-F16, F18; TGT-014, TGT-018):
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from .config import Settings, settings
@@ -122,6 +123,39 @@ _CONVERSATION_DISPATCH_LOCK = threading.Lock()
 # waiting out their poll interval; writers in other processes are still seen by the poll.
 _EVENTS_COMMITTED = threading.Condition()
 _COMMIT_GENERATION = [0]
+# Async streams register here so a commit wakes them on their own event loop without holding a thread.
+_ASYNC_WAITERS: set[_AsyncCommitWaiter] = set()
+_ASYNC_WAITERS_GUARD = threading.Lock()
+
+
+class _AsyncCommitWaiter:
+    """An asyncio.Event that a commit in any thread sets through its loop's call_soon_threadsafe."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.event = asyncio.Event()
+        with _ASYNC_WAITERS_GUARD:
+            _ASYNC_WAITERS.add(self)
+
+    def close(self) -> None:
+        with _ASYNC_WAITERS_GUARD:
+            _ASYNC_WAITERS.discard(self)
+
+    async def wait(self, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(self.event.wait(), timeout=timeout)
+        except TimeoutError:
+            pass
+
+
+def _wake_async_waiters() -> None:
+    with _ASYNC_WAITERS_GUARD:
+        waiters = list(_ASYNC_WAITERS)
+    for waiter in waiters:
+        try:
+            waiter.loop.call_soon_threadsafe(waiter.event.set)
+        except RuntimeError:  # loop already closed; the stream's finally will unregister it
+            pass
 
 
 class RunError(RuntimeError):
@@ -288,6 +322,7 @@ class _Tx:
             with _EVENTS_COMMITTED:
                 _COMMIT_GENERATION[0] += 1
                 _EVENTS_COMMITTED.notify_all()
+            _wake_async_waiters()
 
 
 def get_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
@@ -1712,3 +1747,53 @@ def stream_run_events(
         if not events:
             with _EVENTS_COMMITTED:
                 _EVENTS_COMMITTED.wait_for(lambda seen=generation: _COMMIT_GENERATION[0] != seen, timeout=poll_seconds)
+
+
+def _read_run_and_events(run_id: str, after_seq: int, cfg: Settings) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    # Same order as the sync stream: state first, then events (see stream_run_events).
+    run = get_run(run_id, cfg)
+    return run, list_run_events(run_id, after_seq=after_seq, cfg=cfg)
+
+
+async def astream_run_events(
+    run_id: str,
+    after_seq: int,
+    cfg: Settings = settings,
+    *,
+    poll_seconds: float = 0.25,
+    heartbeat_seconds: float = 10.0,
+    max_seconds: float = 1800.0,
+) -> AsyncIterator[str]:
+    """Async twin of stream_run_events with byte-identical output.
+
+    Reads run in a worker thread only for the read itself; between reads the stream waits on the
+    event loop, so an open stream holds no thread and many streams cannot starve sync endpoints.
+    """
+    import anyio.to_thread
+
+    last = after_seq
+    started = time.monotonic()
+    last_beat = started
+    waiter = _AsyncCommitWaiter()
+    try:
+        while True:
+            waiter.event.clear()
+            generation = _COMMIT_GENERATION[0]
+            run, events = await anyio.to_thread.run_sync(_read_run_and_events, run_id, last, cfg)
+            for event in events:
+                last = event["seq"]
+                yield f"id: {event['seq']}\nevent: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+            if run["state"] in TERMINAL_STATES and not events:
+                yield f"event: end\ndata: {json.dumps({'run_id': run_id, 'state': run['state'], 'last_seq': last})}\n\n"
+                return
+            now = time.monotonic()
+            if now - started > max_seconds:
+                yield f"event: timeout\ndata: {json.dumps({'run_id': run_id, 'last_seq': last})}\n\n"
+                return
+            if now - last_beat > heartbeat_seconds:
+                last_beat = now
+                yield ": keep-alive\n\n"
+            if not events and _COMMIT_GENERATION[0] == generation:
+                await waiter.wait(poll_seconds)
+    finally:
+        waiter.close()
