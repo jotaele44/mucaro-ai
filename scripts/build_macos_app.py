@@ -51,9 +51,8 @@ ENGINE_MANIFEST = ROOT / "packaging" / "engine" / "llama-cpp.json"
 ENGINE_TARGET = "macos-arm64"
 ENGINE_BUNDLE_DIR = "runtime/bin"
 ENGINE_EXECUTABLE = "llama-server"
-# Recorded in the receipt, never blocking: Gatekeeper rejects ad-hoc builds (BLK-SIGN-001) and the
-# bundled engine is unverified on Apple Silicon until a macOS build has run it (SD-014).
-NON_BLOCKING_CHECKS = frozenset({"gatekeeper", "bundled_engine"})
+# Recorded in the receipt, never blocking: Gatekeeper rejects ad-hoc builds (BLK-SIGN-001).
+NON_BLOCKING_CHECKS = frozenset({"gatekeeper"})
 
 
 def _run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -175,7 +174,7 @@ def build_icns(workdir: Path) -> Path | None:
 def stage_engine(stage: Path, *, archive: Path | None = None) -> dict[str, Any]:
     """Install the pinned macOS engine into ``stage``; every file is checked against its pinned digest.
 
-    A failure is returned, not raised: the app is then built without an engine and the receipt says so.
+    A failure is returned, not raised: ``main`` then writes a failed receipt and stops the build.
     """
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
@@ -213,6 +212,18 @@ def stage_engine(stage: Path, *, archive: Path | None = None) -> dict[str, Any]:
         "member_count": installed.get("member_count"),
         "total_bytes": installed.get("total_bytes"),
         "directory": str(stage),
+    }
+
+
+def engine_failure_receipt(engine: dict[str, Any], *, head: str) -> dict[str, Any]:
+    """The receipt of a build stopped because the pinned engine could not be staged."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "created_utc": datetime.now(UTC).isoformat(),
+        "head_sha": head,
+        "status": "MACOS_APP_BUILD_FAILED",
+        "engine": {**engine, "manifest_sha256": _sha256(ENGINE_MANIFEST)},
+        "blocking_checks": ["bundled_engine"],
     }
 
 
@@ -397,6 +408,13 @@ def main() -> int:
         engine = {"ok": False, "staged": False, "status": "ENGINE_SKIPPED_BY_OPTION"}
     else:
         engine = stage_engine(output / "engine" / "bin", archive=args.engine_archive)
+        if not engine["staged"]:
+            # The app ships its engine: a build that could not fetch or verify the pinned engine stops here.
+            failure = engine_failure_receipt(engine, head=head)
+            (output / "build_receipt.json").write_text(json.dumps(failure, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            print(f"ERROR_ENGINE_NOT_STAGED {engine['status']} {engine.get('detail', '')}".rstrip(), file=sys.stderr)
+            print(json.dumps({"status": failure["status"], "output": str(output), "blocking_checks": failure["blocking_checks"]}))
+            return 1
     env = dict(os.environ)
     env.update(
         {
@@ -441,7 +459,7 @@ def main() -> int:
         "engine": {
             **engine,
             "manifest_sha256": _sha256(ENGINE_MANIFEST),
-            "note": "The bundled engine is recorded, not gating: it is unverified on Apple Silicon until this build's bundled_engine check passes (SD-014).",
+            "note": "The bundled_engine check gates this build unless --no-engine was given. A model run is checked by scripts/verify_macos_app.py (SD-014).",
         },
     }
     if on_macos:
@@ -455,7 +473,8 @@ def main() -> int:
         _run(["codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", str(app)])
         checks = verify_app(app, version=version, build_number=build_number, head=head)
         checks["smoke"] = smoke(app / "Contents" / "MacOS" / APP_NAME)
-        checks["bundled_engine"] = verify_bundled_engine(app, run=True) if engine["staged"] else {"ok": False, "status": engine["status"]}
+        # Reached without a staged engine only with --no-engine: recorded as skipped, by the builder's choice.
+        checks["bundled_engine"] = verify_bundled_engine(app, run=True) if engine["staged"] else {"ok": True, "skipped": True, "status": engine["status"]}
         rows = tree_manifest(app)
         archive = output / f"Mucaro-AI-{version}-{build_number}-macos-arm64.zip"
         _run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(archive)])

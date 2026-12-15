@@ -1428,9 +1428,10 @@ store that holds model files, and an engine that runs one of them.
 Status: the store and the engine are implemented. `scripts/certify_model_engine.py` runs the real, pinned
 `llama-server` with a real model file on Linux x86-64 (CPU): it loads, answers, streams, refuses requests without
 its key, restarts after being killed and unloads. That model is a 260-thousand-parameter test model, so answer
-quality is not assessed. Not yet verified: Apple Silicon and Metal, and the engine inside the packaged macOS app. The macOS build
-now places the pinned engine inside the app and records, without failing the build, whether it is present and
-starts; that record is the first evidence to read after a macOS build.
+quality is not assessed. The macOS build places the pinned engine inside the app and fails if it is missing or does
+not start; on Apple Silicon that check has passed (build of commit `76103d6`). Not yet verified: the bundled engine
+answering a prompt on Apple Silicon (the macOS app check now requires it, with the same test model), Metal use, and
+any model of useful size.
 Models cannot be downloaded yet (import a file you already have).
 
 ### Model store

@@ -81,20 +81,24 @@ def test_spec_bundles_resources_that_exist() -> None:
     assert '"MUCARO_BUILD_IDENTITY_FILE": str(build_identity)' in build_text
 
 
-def test_spec_and_build_bundle_the_pinned_engine_without_gating_on_it() -> None:
+def test_spec_and_build_bundle_the_pinned_engine_and_gate_on_it() -> None:
     build = _load_script("build_macos_app")
     spec_text = (PACKAGING / "mucaro.spec").read_text(encoding="utf-8")
     build_text = (ROOT / "scripts" / "build_macos_app.py").read_text(encoding="utf-8")
     assert build.ENGINE_MANIFEST == ROOT / "packaging" / "engine" / "llama-cpp.json"
     assert 'os.environ.get("MUCARO_ENGINE_BUNDLE_DIR")' in spec_text and '"runtime/bin"' in spec_text
     assert '"MUCARO_ENGINE_BUNDLE_DIR": engine["directory"] if engine["staged"] else ""' in build_text
-    # Unverified on Apple Silicon: the engine check is recorded and must not decide the build status yet.
-    assert build.NON_BLOCKING_CHECKS == {"gatekeeper", "bundled_engine"}
+    # The engine check decides the build status; only Gatekeeper (BLK-SIGN-001) is recorded without gating.
+    assert build.NON_BLOCKING_CHECKS == {"gatekeeper"}
+    assert 'if not engine["staged"]:' in build_text and "ERROR_ENGINE_NOT_STAGED" in build_text
+    assert '{"ok": True, "skipped": True, "status": engine["status"]}' in build_text
     members = build.engine_members()
     assert any(member["install"] == build.ENGINE_EXECUTABLE and member["executable"] for member in members)
     assert any(member["install"].startswith("LICENSE") for member in members)
     verify_text = (ROOT / "scripts" / "verify_macos_app.py").read_text(encoding="utf-8")
     assert 'result["builtin_engine"]' in verify_text
+    workflow_text = (ROOT / ".github" / "workflows" / "macos-app.yml").read_text(encoding="utf-8")
+    assert "--fetch-engine-model" in workflow_text and '"packaging/engine/**"' in workflow_text
 
 
 def test_bundled_engine_check_reports_presence_and_missing_files(tmp_path: Path) -> None:
@@ -166,3 +170,30 @@ def test_macos_workflow_installs_from_the_hashed_lock_and_runs_the_e2e() -> None
     assert "runs-on: macos-15" in workflow
     assert "--require-hashes" in workflow and "requirements-macos-arm64.lock" in workflow
     assert "scripts/build_macos_app.py" in workflow and "scripts/verify_macos_app.py" in workflow
+
+
+def test_a_build_that_cannot_stage_the_engine_gets_a_failed_receipt(tmp_path: Path) -> None:
+    build = _load_script("build_macos_app")
+    wrong = tmp_path / "wrong.tar.gz"
+    wrong.write_bytes(b"not the pinned archive")
+    staged = build.stage_engine(tmp_path / "stage", archive=wrong)
+    receipt = build.engine_failure_receipt(staged, head="0" * 40)
+    assert receipt["status"] == "MACOS_APP_BUILD_FAILED" and receipt["blocking_checks"] == ["bundled_engine"]
+    assert receipt["engine"]["staged"] is False and receipt["engine"]["status"].startswith("ERROR_ENGINE_SOURCE_")
+
+
+def test_app_check_gates_on_the_engine_model_run(tmp_path: Path) -> None:
+    verify = _load_script("verify_macos_app")
+    assert verify.engine_step("http://127.0.0.1:1", "t", None, skip=False) == {"ok": False, "status": "ENGINE_RUN_MODEL_NOT_PROVIDED"}
+    skipped = verify.engine_step("http://127.0.0.1:1", "t", None, skip=True)
+    assert skipped["ok"] is True and skipped["skipped"] is True
+    base = {name: {"ok": True} for name in ("workflow", "single_instance", "relaunch", "sigterm", "security")}
+    headless = {"mode": "HEADLESS_FROZEN_TREE", **base}
+    assert verify.blocking(headless) == []
+    assert verify.blocking({**headless, "engine_answer": {"ok": False, "status": "ENGINE_RUN_FAILED"}}) == ["engine_answer"]
+    mac = {"mode": "MACOS_LAUNCHSERVICES", **base, **{name: {"ok": True} for name in ("install", "window", "quit", "reinstall")},
+           "window_event": {"status": "WINDOW_SHOWN"}, "gui": {"status": "GUI_CONNECTED"}}
+    assert verify.blocking({**mac, "engine_answer": {"ok": True}}) == []
+    assert verify.blocking({**mac, "engine_answer": {"ok": False}}) == ["engine_answer"]
+    # The prompt must not match the note the workflow ingests, or the tiny model would be asked for citations.
+    assert not set(verify.ENGINE_PROMPT.lower().split()) & set(verify.FACT.lower().rstrip(".").split())
