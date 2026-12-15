@@ -200,6 +200,22 @@
       "classification": "LOW",
       "rationale": "Maintainer-side RT-09 certification only. Redirects are accepted only when the final host remains in the frozen allowlist; response bytes are bounded and exact source identities are hashed before any retrieval-quality claim.",
       "evidence": "scripts/certify_retrieval_real_world_live.py::acquire"
+    },
+    {
+      "rule": "S310",
+      "path": "backend/app/model_download.py",
+      "code": "request = urllib.request.Request(endpoints.check(url), headers={\"User-Agent\": USER_AGENT, \"Accept\": \"application/json\"})",
+      "classification": "LOW",
+      "rationale": "Operator-initiated model pull only (not a tool). HubEndpoints.check accepts only https, no credentials, no port, and the host huggingface.co or one ending in .hf.co; it is applied to the request URL, to every redirect before it is followed, and to the final URL. Connections use the pinned handlers that refuse private and loopback addresses at connect time. The file is kept only if its size and sha256 equal the published values.",
+      "evidence": "backend/tests/test_model_download.py"
+    },
+    {
+      "rule": "S310",
+      "path": "backend/app/model_download.py",
+      "code": "request = urllib.request.Request(endpoints.check(target[\"url\"]), headers=headers)",
+      "classification": "LOW",
+      "rationale": "Operator-initiated model pull only (not a tool). HubEndpoints.check accepts only https, no credentials, no port, and the host huggingface.co or one ending in .hf.co; it is applied to the request URL, to every redirect before it is followed, and to the final URL. Connections use the pinned handlers that refuse private and loopback addresses at connect time. The file is kept only if its size and sha256 equal the published values.",
+      "evidence": "backend/tests/test_model_download.py"
     }
   ],
   "vulnerability_dispositions": []

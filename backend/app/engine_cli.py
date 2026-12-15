@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 from .config import Settings
 from .engine_source import materialize_engine
+from .model_download import ModelPullError, discard_partials, pull_model
 from .model_engine import engine_status, list_registered, reap_registered
 from .model_store import MODEL_CAPABILITIES, copy_model, import_model, list_models, remove_model, show_model
 
@@ -123,6 +125,58 @@ def run_engine_run(args: argparse.Namespace, cfg: Settings) -> int:
     return 0
 
 
+def run_engine_pull(args: argparse.Namespace, cfg: Settings) -> int:
+    """Download one model in the foreground. Ctrl-C stops it and keeps what arrived, so the next run continues."""
+    text = args.format == "text"
+    if args.discard_partials:
+        discarded = discard_partials(cfg)
+        if not args.source:
+            _emit(discarded, args.format)
+            return 0
+        if text:
+            print(f"discarded {discarded['removed']} partial download(s), {_size(discarded['bytes_freed'])}")
+    if not args.source:
+        raise ModelPullError("ERROR_MODEL_PULL_SOURCE_INVALID", "name what to pull, for example hf.co/<org>/<repo>:Q4_K_M")
+
+    def show(kind: str, data: dict[str, Any]) -> None:
+        if not text:
+            return
+        if kind == "resolved":
+            print(f"{data['repo']}@{data['revision'][:12]}  {data['filename']}  {_size(data['size'])}  ->  {data['ref']}")
+        elif kind == "resumed":
+            print(f"continuing from {_size(data['received_bytes'])}")
+        elif kind == "progress":
+            percent = 100 * data["received_bytes"] // data["total_bytes"]
+            print(f"\r{percent:3d}%  {_size(data['received_bytes'])} of {_size(data['total_bytes'])}", end="", flush=True)
+        elif kind == "verifying":
+            print("\nchecking sha256")
+        elif kind in {"retrying", "restarted"}:
+            print(f"\n{kind}: {json.dumps(data)}")
+
+    try:
+        payload = pull_model(args.source, cfg, name=args.name, replace=args.replace, progress=show)
+    except KeyboardInterrupt:
+        print("\nstopped; the partial download is kept, run the same command to continue", file=sys.stderr)
+        return 130
+    _emit(payload, args.format)
+    return 0
+
+
+def _add_pull_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("source", nargs="?", default=None, help="hf.co/<org>/<repo>[:<file.gguf or quantization label>][@<revision>]")
+    parser.add_argument("--name", default=None, help="Model reference to store it under. Defaults to the file name.")
+    parser.add_argument("--replace", action="store_true", help="Replace an existing model with the same reference.")
+    parser.add_argument("--discard-partials", action="store_true", help="Delete unfinished downloads first (or only, when no source is given).")
+
+
+def register_pull_alias(subcommands: Any) -> None:
+    """`mucaro pull` is the short form of `mucaro engine pull`, with a progress line by default."""
+    parser = subcommands.add_parser("pull", help="Download a GGUF model from Hugging Face into the model store.")
+    parser.add_argument("--format", choices=["json", "text"], default="text", help="Output format.")
+    _add_pull_arguments(parser)
+    parser.set_defaults(handler=run_engine_pull)
+
+
 def run_engine_fetch_binary(args: argparse.Namespace, cfg: Settings) -> int:
     payload = materialize_engine(
         manifest_path=Path(args.manifest) if args.manifest else None,
@@ -173,6 +227,7 @@ def register_engine_commands(subcommands: Any) -> None:
     runner = add("run", "Answer one prompt with a model from the store, without sources.", run_engine_run)
     runner.add_argument("model", help="Model reference.")
     runner.add_argument("prompt", help="The prompt.")
+    _add_pull_arguments(add("pull", "Download a GGUF model from Hugging Face, verify it and add it to the store.", run_engine_pull))
     fetcher = add(
         "fetch-binary",
         "Download the pinned engine build for a source checkout, verify it and install it. Packaged apps carry their own.",

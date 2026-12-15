@@ -3173,9 +3173,11 @@
       "implementation_refs": [
         "backend/app/gguf_meta.py",
         "backend/app/model_store.py",
+        "backend/app/model_download.py",
         "backend/app/engine_cli.py",
         "schemas/model_manifest.schema.json",
-        "backend/tests/test_model_store.py"
+        "backend/tests/test_model_store.py",
+        "backend/tests/test_model_download.py"
       ],
       "dependencies": [],
       "positive_gate": null,
@@ -3185,7 +3187,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: the store (import, list, show, copy, remove) is implemented and tested on generated GGUF headers. Not done: download from Hugging Face (Phase 3); the header reader has not been run on a real model file."
+      "notes": "OPEN: the store (import, list, show, copy, remove) and pull from Hugging Face (resolve to a commit, https with Hugging Face hosts only, resume, size and sha256 check, CLI and API) are implemented. Pull is tested against a loopback stand-in for the Hub, not in CI against Hugging Face; one manual run against Hugging Face on 2026-12-15 pulled the 1,185,376-byte test model (interrupted, resumed, sha256 270cba1b... verified) and the Linux engine answered with it. Not done: the model manager screen in the app; gated or private repositories; models split across files; an interrupted multi-gigabyte pull on a real network."
     },
     {
       "requirement_id": "SD-016",

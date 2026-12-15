@@ -38,7 +38,13 @@
         "kind": {"enum": ["local_import", "huggingface", "derived"]},
         "repo": {"type": ["string", "null"]},
         "revision": {"type": ["string", "null"]},
-        "filename": {"type": ["string", "null"], "pattern": "^[^/\\\\]+$"}
+        "filename": {"type": ["string", "null"], "pattern": "^[^/\\\\]+$"},
+        "path": {
+          "description": "For a pulled model: the file's path inside the repository. Never a path on this computer.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/+-]*$",
+          "maxLength": 256
+        }
       }
     },
     "base": {"type": ["string", "null"]},

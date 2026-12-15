@@ -21,7 +21,7 @@ from .answer_trace_eval import (
 )
 from .config import Settings, settings
 from .db import list_payloads
-from .engine_cli import register_engine_commands
+from .engine_cli import register_engine_commands, register_pull_alias
 from .execution_gate import analyze_task
 from .gis_eval import (
     DEFAULT_GIS_EVAL_FIXTURE,
@@ -226,6 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
     models_status.set_defaults(handler=run_models_status)
 
     register_engine_commands(subcommands)
+    register_pull_alias(subcommands)
 
     audit = subcommands.add_parser("audit", help="Audit product completion against the target objective.")
     audit_subcommands = audit.add_subparsers(dest="audit_command", required=True)

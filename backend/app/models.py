@@ -75,6 +75,12 @@ class ModelImportRequest(BaseModel):
     capabilities: list[str] | None = Field(default=None, max_length=8)
 
 
+class ModelPullRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=600)
+    name: str | None = Field(default=None, max_length=250)
+    replace: bool = False
+
+
 class ModelCopyRequest(BaseModel):
     source: str = Field(min_length=1, max_length=250)
     destination: str = Field(min_length=1, max_length=250)
