@@ -44,7 +44,7 @@ from .conversations import (
     list_conversations,
     rename_conversation,
 )
-from .db import list_payloads
+from .db import get_payload, list_payloads
 from .execution_gate import analyze_task
 from .gis_crs import reproject_geojson_crs
 from .gis_corpus import validate_real_gis_corpus
@@ -8538,10 +8538,10 @@ def run_runs_summary(args: argparse.Namespace, cfg: Settings) -> int:
 
 
 def run_runs_show(args: argparse.Namespace, cfg: Settings) -> int:
-    for run in list_payloads("runs", cfg.sqlite_path):
-        if run.get("run_id") == args.run_id:
-            emit_payload(run, args.format)
-            return 0
+    run = get_payload("runs", "run_id", args.run_id, cfg.sqlite_path)
+    if run is not None:
+        emit_payload(run, args.format)
+        return 0
     emit_payload({"status": "ERROR_RUN_NOT_FOUND", "run_id": args.run_id}, args.format)
     return 2
 

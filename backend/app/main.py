@@ -33,6 +33,7 @@ from .conversations import (
     edit_conversation_message,
     get_conversation,
     list_conversations,
+    list_conversations_page,
     rename_conversation,
     set_conversation_model,
     set_conversation_repo,
@@ -41,7 +42,7 @@ from .coding_container import _validate_coding_image as validate_coding_image
 from .coding_remote import github_remote_of
 from .coding_workspace import CodingWorkspaceError, resolve_repository
 from .container_runtime import ContainerRuntimeError
-from .db import get_connection, init_db, list_payloads, upsert_payload
+from .db import get_connection, get_payload, init_db, list_payloads, list_payloads_page, upsert_payload
 from .development_workbench import WorkbenchPlanError, compile_plan as compile_workbench_plan
 from .execution_entry import (
     ExecutionEntryError,
@@ -175,7 +176,7 @@ from .work_runs import (
     run_envelope,
     run_for_interaction,
     stop_run,
-    stream_run_events,
+    astream_run_events,
     submit_message,
 )
 from .workspaces import list_workspace_profiles, upsert_workspace_profile
@@ -761,13 +762,25 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         )
 
     @app.get("/conversations")
-    def conversations() -> dict:
+    def conversations(limit: int | None = None, cursor: str | None = None) -> dict:
         # Each row carries its thread status so the list can show what is working, waiting or newly finished.
+        # Without limit or cursor the full list is returned exactly as before; with them, one page and next_cursor.
         activity = conversation_activity(cfg)
+        if limit is None and cursor is None:
+            return {
+                "conversations": [
+                    {**row, "activity": activity.get(row["conversation_id"]) or idle_activity()} for row in list_conversations(cfg)
+                ]
+            }
+        try:
+            page = list_conversations_page(cfg, limit=limit or 50, cursor=cursor)
+        except ValueError as exc:
+            raise api_error("ERROR_INVALID_CURSOR", "Cursor is not valid for this list.") from exc
         return {
             "conversations": [
-                {**row, "activity": activity.get(row["conversation_id"]) or idle_activity()} for row in list_conversations(cfg)
-            ]
+                {**row, "activity": activity.get(row["conversation_id"]) or idle_activity()} for row in page["conversations"]
+            ],
+            "next_cursor": page["next_cursor"],
         }
 
     @app.get("/conversations/activity")
@@ -1300,7 +1313,7 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         except RunError as exc:
             raise run_error(exc) from exc
         start = int(last_event_id) if last_event_id and last_event_id.isdigit() else after
-        return StreamingResponse(stream_run_events(run_id, start, cfg), media_type="text/event-stream",
+        return StreamingResponse(astream_run_events(run_id, start, cfg), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.post("/work-runs/{run_id}/stop")
@@ -1318,8 +1331,16 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             raise run_error(exc) from exc
 
     @app.get("/runs")
-    def runs() -> dict:
-        return {"runs": list_payloads("runs", cfg.sqlite_path)}
+    def runs(limit: int | None = None, cursor: str | None = None) -> dict:
+        # Without limit or cursor the full history is returned exactly as before; with them, one page and next_cursor.
+        if limit is None and cursor is None:
+            return {"runs": list_payloads("runs", cfg.sqlite_path)}
+        if cursor is not None and not cursor.isdigit():
+            raise api_error("ERROR_INVALID_CURSOR", "Cursor is not valid for this list.")
+        rows, next_rowid = list_payloads_page(
+            "runs", after_rowid=int(cursor or 0), limit=max(1, min(int(limit or 50), 200)), sqlite_path=cfg.sqlite_path
+        )
+        return {"runs": rows, "next_cursor": str(next_rowid) if next_rowid is not None else None}
 
     @app.get("/runs/summary")
     def run_summary() -> dict:
@@ -1340,9 +1361,9 @@ def create_app(cfg: Settings = settings) -> FastAPI:
 
     @app.get("/runs/{run_id}")
     def run_detail(run_id: str) -> dict:
-        for run in list_payloads("runs", cfg.sqlite_path):
-            if run.get("run_id") == run_id:
-                return run
+        run = get_payload("runs", "run_id", run_id, cfg.sqlite_path)
+        if run is not None:
+            return run
         raise api_error("ERROR_RUN_NOT_FOUND", "Run not found.", status_code=404, run_id=run_id)
 
     @app.get("/memory")

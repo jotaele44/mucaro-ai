@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+import json
+import sqlite3
 import threading
 from typing import Any
 
@@ -7,7 +10,7 @@ from .agent_store import delete_agent_conversation
 from .attachments import AttachmentError, delete_conversation_attachments
 from .config import Settings, settings
 from .context_state import build_context_state, build_model_context
-from .db import delete_payload, init_db, list_payloads, upsert_payload
+from .db import delete_payload, get_connection, get_payload, init_db, upsert_payload
 from .utils import stable_id, utc_now
 
 DEFAULT_TITLE = "New chat"
@@ -96,32 +99,115 @@ def set_conversation_repo(conversation_id: str, repo: dict[str, Any] | None, cfg
         return conversation
 
 
-def list_conversations(cfg: Settings = settings) -> list[dict[str, Any]]:
-    init_db(cfg.sqlite_path)
-    conversations = list_payloads("conversations", cfg.sqlite_path)
-    summaries = []
-    for conversation in conversations:
-        turns = conversation.get("turns", [])
-        summaries.append(
-            {
-                "conversation_id": conversation.get("conversation_id"),
-                "title": conversation.get("title", DEFAULT_TITLE),
-                "created_at": conversation.get("created_at"),
-                "updated_at": conversation.get("updated_at"),
-                "turn_count": len(turns),
-                "model": conversation.get("model"),
-                "last_status": turns[-1].get("status") if turns else "EMPTY",
-            }
+def _summarize_conversation(conversation: dict[str, Any]) -> dict[str, Any]:
+    turns = conversation.get("turns", [])
+    return {
+        "conversation_id": conversation.get("conversation_id"),
+        "title": conversation.get("title", DEFAULT_TITLE),
+        "created_at": conversation.get("created_at"),
+        "updated_at": conversation.get("updated_at"),
+        "turn_count": len(turns),
+        "model": conversation.get("model"),
+        "last_status": turns[-1].get("status") if turns else "EMPTY",
+    }
+
+
+# The list reads only the summary fields inside SQLite instead of decoding every transcript.
+# A row whose turns are not a JSON array (or absent) is decoded and summarized the old way.
+_SUMMARY_SQL = """
+SELECT rowid AS rid,
+       json_type(payload_json, '$.turns') AS turns_type,
+       json_object(
+         'conversation_id', json_extract(payload_json, '$.conversation_id'),
+         'has_title', json_type(payload_json, '$.title') IS NOT NULL,
+         'title', json_extract(payload_json, '$.title'),
+         'created_at', json_extract(payload_json, '$.created_at'),
+         'updated_at', json_extract(payload_json, '$.updated_at'),
+         'model', json_extract(payload_json, '$.model'),
+         'turn_count', json_array_length(payload_json, '$.turns'),
+         'last_status', json_extract(payload_json, '$.turns[#-1].status')
+       ) AS summary
+FROM conversations ORDER BY rowid ASC
+"""
+
+
+def _summary_rows(cfg: Settings) -> list[tuple[int, dict[str, Any]]]:
+    """(rowid, summary) in rowid order, the order list_payloads uses."""
+    try:
+        with get_connection(cfg.sqlite_path) as conn:
+            rows = conn.execute(_SUMMARY_SQL).fetchall()
+    except sqlite3.OperationalError:  # no JSON1, or a malformed row: fall back to full decoding
+        with get_connection(cfg.sqlite_path) as conn:
+            raw = conn.execute("SELECT rowid AS rid, payload_json FROM conversations ORDER BY rowid ASC").fetchall()
+        return [(int(row["rid"]), _summarize_conversation(json.loads(row["payload_json"]))) for row in raw]
+    out: list[tuple[int, dict[str, Any]]] = []
+    for row in rows:
+        if row["turns_type"] not in (None, "array"):
+            payload = get_payload("conversations", "rowid", int(row["rid"]), cfg.sqlite_path) or {}
+            out.append((int(row["rid"]), _summarize_conversation(payload)))
+            continue
+        item = json.loads(row["summary"])
+        turn_count = int(item["turn_count"] or 0)
+        out.append(
+            (
+                int(row["rid"]),
+                {
+                    "conversation_id": item["conversation_id"],
+                    "title": item["title"] if item["has_title"] else DEFAULT_TITLE,
+                    "created_at": item["created_at"],
+                    "updated_at": item["updated_at"],
+                    "turn_count": turn_count,
+                    "model": item["model"],
+                    "last_status": item["last_status"] if turn_count else "EMPTY",
+                },
+            )
         )
-    return sorted(summaries, key=lambda item: item.get("updated_at") or "", reverse=True)
+    return out
+
+
+def _sorted_summary_rows(cfg: Settings) -> list[tuple[int, dict[str, Any]]]:
+    init_db(cfg.sqlite_path)
+    return sorted(_summary_rows(cfg), key=lambda pair: pair[1].get("updated_at") or "", reverse=True)
+
+
+def list_conversations(cfg: Settings = settings) -> list[dict[str, Any]]:
+    return [summary for _, summary in _sorted_summary_rows(cfg)]
+
+
+def _encode_cursor(updated_at: str, rowid: int) -> str:
+    return base64.urlsafe_b64encode(json.dumps([updated_at, rowid]).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, int]:
+    try:
+        updated_at, rowid = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        return str(updated_at), int(rowid)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("ERROR_INVALID_CURSOR") from exc
+
+
+def list_conversations_page(cfg: Settings = settings, *, limit: int = 50, cursor: str | None = None) -> dict[str, Any]:
+    """One page of list_conversations in the same order; next_cursor is None on the last page.
+
+    Order is newest updated_at first, ties in storage order, so the cursor is (updated_at, rowid).
+    """
+    limit = max(1, min(int(limit), 200))
+    rows = _sorted_summary_rows(cfg)
+    if cursor:
+        updated_at, rowid = _decode_cursor(cursor)
+        rows = [
+            (rid, item)
+            for rid, item in rows
+            if (item.get("updated_at") or "") < updated_at or ((item.get("updated_at") or "") == updated_at and rid > rowid)
+        ]
+    page = rows[:limit]
+    next_cursor = _encode_cursor(page[-1][1].get("updated_at") or "", page[-1][0]) if len(rows) > limit else None
+    return {"conversations": [item for _, item in page], "next_cursor": next_cursor}
 
 
 def get_conversation(conversation_id: str, cfg: Settings = settings) -> dict[str, Any] | None:
     init_db(cfg.sqlite_path)
-    for conversation in list_payloads("conversations", cfg.sqlite_path):
-        if conversation.get("conversation_id") == conversation_id:
-            return conversation
-    return None
+    return get_payload("conversations", "conversation_id", conversation_id, cfg.sqlite_path)
 
 
 def rename_conversation(conversation_id: str, title: str, cfg: Settings = settings) -> dict[str, Any]:

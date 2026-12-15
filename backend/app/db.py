@@ -239,6 +239,29 @@ def list_payloads(table: str, sqlite_path: Path | None = None) -> list[dict[str,
     return [json.loads(row["payload_json"]) for row in rows]
 
 
+def get_payload(table: str, key_field: str, key: Any, sqlite_path: Path | None = None) -> dict[str, Any] | None:
+    """One row by primary key, decoded; None when absent. Avoids decoding the whole table to find one."""
+    _checked_identifiers(table, key_field)
+    with get_connection(sqlite_path) as conn:
+        row = conn.execute(f"SELECT payload_json FROM {table} WHERE {key_field} = ?", (key,)).fetchone()
+    return json.loads(row["payload_json"]) if row else None
+
+
+def list_payloads_page(
+    table: str, *, after_rowid: int = 0, limit: int = 50, sqlite_path: Path | None = None
+) -> tuple[list[dict[str, Any]], int | None]:
+    """A page of payloads in rowid order (the order list_payloads uses) and the cursor for the next page."""
+    _checked_identifiers(table)
+    with get_connection(sqlite_path) as conn:
+        rows = conn.execute(
+            f"SELECT rowid AS rid, payload_json FROM {table} WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+            (after_rowid, limit + 1),
+        ).fetchall()
+    page = rows[:limit]
+    next_rowid = int(page[-1]["rid"]) if len(rows) > limit else None
+    return [json.loads(row["payload_json"]) for row in page], next_rowid
+
+
 def delete_payload(table: str, key_field: str, key: str, sqlite_path: Path | None = None) -> int:
     _checked_identifiers(table, key_field)
     with get_connection(sqlite_path) as conn:

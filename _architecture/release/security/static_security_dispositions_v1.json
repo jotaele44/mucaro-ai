@@ -58,6 +58,22 @@
       "evidence": "backend/app/db.py::_checked_identifiers"
     },
     {
+      "rule": "S608",
+      "path": "backend/app/db.py",
+      "code": "row = conn.execute(f\"SELECT payload_json FROM {table} WHERE {key_field} = ?\", (key,)).fetchone()",
+      "classification": "LOW",
+      "rationale": "Table names are checked against PAYLOAD_TABLES and key fields against a strict identifier pattern in _checked_identifiers before interpolation; all values are bound parameters.",
+      "evidence": "backend/app/db.py::_checked_identifiers"
+    },
+    {
+      "rule": "S608",
+      "path": "backend/app/db.py",
+      "code": "f\"SELECT rowid AS rid, payload_json FROM {table} WHERE rowid > ? ORDER BY rowid ASC LIMIT ?\",",
+      "classification": "LOW",
+      "rationale": "Table names are checked against PAYLOAD_TABLES and key fields against a strict identifier pattern in _checked_identifiers before interpolation; all values are bound parameters.",
+      "evidence": "backend/app/db.py::_checked_identifiers"
+    },
+    {
       "rule": "S310",
       "path": "backend/app/model_router.py",
       "code": "request = urllib.request.Request(",
