@@ -1429,9 +1429,9 @@ Status: the store and the engine are implemented. `scripts/certify_model_engine.
 `llama-server` with a real model file on Linux x86-64 (CPU): it loads, answers, streams, refuses requests without
 its key, restarts after being killed and unloads. That model is a 260-thousand-parameter test model, so answer
 quality is not assessed. The macOS build places the pinned engine inside the app and fails if it is missing or does
-not start; on Apple Silicon that check has passed (build of commit `76103d6`). Not yet verified: the bundled engine
-answering a prompt on Apple Silicon (the macOS app check now requires it, with the same test model), Metal use, and
-any model of useful size.
+not start; on Apple Silicon that check has passed (build of commit `76103d6`). The bundled engine has also answered
+one prompt on Apple Silicon inside the packaged app, with the same test model (macOS app workflow, run 49893283963, commit `493e7aa`);
+the app check requires that on every build. Not yet verified: Metal use and any model of useful size.
 Models are downloaded with `mucaro pull` (below) or imported from a file you already have. Pull is tested
 against a stand-in for Hugging Face in the test suite, and was run by hand against Hugging Face once, with a 1 MB
 test model (interrupted, continued, verified, then answered by the engine). A download of several gigabytes has

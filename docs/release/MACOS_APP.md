@@ -37,7 +37,9 @@ the folder yourself if you want your data gone.
   `llama-server --version` runs); `--no-engine` builds without it and the
   receipt says so. The macOS build of commit `76103d6` passed that check on
   Apple Silicon, and the running app reported the engine as available.
-  **Not yet shown on Apple Silicon: the bundled engine answering a prompt.**
+  On Apple Silicon the bundled engine has loaded the test model and answered
+  one prompt inside the packaged app (macOS app workflow, run 49893283963, commit `493e7aa`,
+  2026-12-16). Not shown: Metal use, and any model of useful size.
   The app check now imports a pinned 260-thousand-parameter test model (used
   by the check only, never shipped) and requires one chat answer from the
   built-in engine (`engine_answer` in the receipt). Until a macOS run shows
