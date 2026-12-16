@@ -994,6 +994,120 @@ async function deviceOfflineScenario(browser, base, viewport, profile) {
   });
 }
 
+// SD-015: the model store panel in Settings. The empty state and the refusal of a malformed address come from the
+// real service (neither needs a network). The download itself is answered by this harness, so no run contacts Hugging
+// Face: progress, a dropped event stream that is picked up again, cancel with the partial file kept, a second start
+// that resumes, and the finished model appearing in the list while the model chooser reloads.
+async function modelStoreScenario(browser, base, viewport, profile) {
+  await guarded("model store (SD-015)", viewport, async () => {
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+      const store = page.getByTestId("model-store");
+      await store.waitFor();
+      check("Settings has a model store panel that says the store is empty (SD-015)", viewport, await appears(page.getByTestId("model-store-empty")));
+      const field = store.getByLabel("Download from Hugging Face");
+      const download = store.getByRole("button", { name: "Download", exact: true });
+      check("Download is disabled until an address is typed (SD-015)", viewport, await download.isDisabled());
+      await field.fill("not a model");
+      await download.click();
+      const refused = await appears(page.getByTestId("model-store-error"));
+      const refusal = refused ? await page.getByTestId("model-store-error").innerText() : "";
+      check("a malformed address is refused by the service with a plain sentence (SD-015)", viewport, /not a Hugging Face model address/.test(refusal) && (await page.getByTestId("model-pull").count()) === 0, refusal);
+
+      const TOTAL = 4 * 1024 ** 3;
+      const job = { id: "pull-qa000001", source: "hf.co/qa/model:Q4_K_M", name: null, state: "RESOLVING", repo: "qa/model", revision: null, filename: null, ref: null, total_bytes: null, received_bytes: 0, resumed_bytes: 0, error: null, model: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
+      const state = { phase: "idle", starts: 0, streams: 0, cancels: 0, modelsReads: 0 };
+      const event = (seq, type, data) => `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, type, at: "2026-01-01T00:00:00Z", data })}\n\n`;
+      const resolved = { repo: "qa/model", revision: "c".repeat(40), filename: "model-Q4_K_M.gguf", ref: "model:latest", size: TOTAL };
+      const jsonBody = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      const snapshot = () => {
+        if (state.phase === "first") return { ...job, ...resolved, state: "DOWNLOADING", total_bytes: TOTAL, received_bytes: TOTAL * 0.4 };
+        if (state.phase === "cancelled") return { ...job, ...resolved, state: "CANCELLED", total_bytes: TOTAL, received_bytes: TOTAL * 0.4 };
+        if (state.phase === "done") return { ...job, ...resolved, state: "COMPLETED", total_bytes: TOTAL, received_bytes: TOTAL };
+        return job;
+      };
+      await page.route(/\/engine\/models\/pull$/, (route) => {
+        state.starts += 1;
+        state.phase = state.starts === 1 ? "first" : "second";
+        return route.fulfill(jsonBody({ status: "MODEL_PULL_STARTED", pull: job }));
+      });
+      await page.route(/\/engine\/pulls\/pull-qa000001\/events\/stream/, (route) => {
+        state.streams += 1;
+        let body;
+        if (state.phase === "first") {
+          // Ends without a closing event: the page must read the job again and re-open the stream.
+          body = event(1, "resolved", resolved) + event(2, "progress", { received_bytes: TOTAL * 0.4, total_bytes: TOTAL });
+        } else if (state.phase === "cancelled") {
+          body = event(3, "cancelled", { received_bytes: TOTAL * 0.4, partial_kept: true }) + `event: end\ndata: ${JSON.stringify({ id: job.id, state: "CANCELLED", last_seq: 3 })}\n\n`;
+        } else {
+          state.phase = "done";
+          body = event(1, "resolved", resolved) + event(2, "resumed", { received_bytes: TOTAL * 0.4, total_bytes: TOTAL }) + event(3, "verifying", { received_bytes: TOTAL, total_bytes: TOTAL })
+            + event(4, "completed", { ref: "model:latest", digest: "sha256:" + "0".repeat(64), blob_reused: false }) + `event: end\ndata: ${JSON.stringify({ id: job.id, state: "COMPLETED", last_seq: 4 })}\n\n`;
+        }
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body });
+      });
+      await page.route(/\/engine\/pulls\/pull-qa000001\/cancel$/, (route) => {
+        state.cancels += 1;
+        state.phase = "cancelled";
+        return route.fulfill(jsonBody({ status: "MODEL_PULL_CANCEL_REQUESTED", pull: snapshot() }));
+      });
+      await page.route(/\/engine\/pulls$/, (route) => route.fulfill(jsonBody({
+        status: "MODEL_PULLS_OK",
+        pulls: state.phase === "idle" ? [] : [snapshot()],
+        partials: state.phase === "cancelled" ? [{ repo: "qa/model", revision: resolved.revision, filename: resolved.filename, sha256: "0".repeat(64), size: TOTAL, received_bytes: TOTAL * 0.4 }] : [],
+      })));
+      await page.route(/\/engine\/models$/, (route) => (state.phase === "done"
+        ? route.fulfill(jsonBody({ status: "MODEL_STORE_OK", unreadable: [], models: [{ ref: "model:latest", created_at: "2026-01-01T00:00:00Z", size: TOTAL, digest: "sha256:" + "0".repeat(64), capabilities: ["completion"], architecture: "llama", context_length: 8192, origin_kind: "huggingface", complete: true }] }))
+        : route.continue()));
+      page.on("request", (req) => {
+        if (state.phase === "done" && req.method() === "GET" && new URL(req.url()).pathname === "/models") state.modelsReads += 1;
+      });
+
+      await field.fill("hf.co/qa/model:Q4_K_M");
+      await download.click();
+      const pull = page.getByTestId("model-pull");
+      const status = page.getByTestId("model-pull-status");
+      const downloading = await appears(page.locator('[data-testid="model-pull"][data-state="DOWNLOADING"]'));
+      const progressText = downloading ? await status.innerText() : "";
+      const bar = downloading ? await pull.locator("progress").getAttribute("value") : null;
+      check("a running download shows percent, bytes and a progress bar (SD-015)", viewport, /40% · Downloading\. 1\.6 GB of 4\.0 GB/.test(progressText) && bar === "40", `${progressText} bar=${bar}`);
+      check("a second download cannot be started while one runs (SD-015)", viewport, await download.isDisabled());
+      await pull.scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-store-downloading");
+      const before = state.streams;
+      await page.waitForTimeout(2600);
+      check("an event stream that ends early is opened again (SD-015)", viewport, state.streams > before && (await pull.getAttribute("data-state")) === "DOWNLOADING", `streams ${before} -> ${state.streams}`);
+      await pull.getByRole("button", { name: "Cancel download" }).click();
+      const cancelled = await appears(page.locator('[data-testid="model-pull"][data-state="CANCELLED"]'));
+      const partials = await appears(page.getByTestId("model-partials"));
+      const partialText = partials ? await page.getByTestId("model-partials").innerText() : "";
+      check("cancel stops the download and says the partial file is kept (SD-015)", viewport,
+        cancelled && state.cancels === 1 && /start the same download again/.test(await status.innerText()) && /1 unfinished download kept on disk \(1\.6 GB\): model-Q4_K_M\.gguf/.test(partialText), partialText);
+      check("partial downloads can be deleted from the panel (SD-015)", viewport, await page.getByRole("button", { name: "Delete partial downloads" }).isVisible());
+
+      await download.click();
+      const done = await appears(page.locator('[data-testid="model-pull"][data-state="COMPLETED"]'));
+      const listed = await appears(store.locator(".model-list").getByText("model:latest", { exact: true }));
+      const row = listed ? await store.locator(".model-row").first().innerText() : "";
+      check("a finished download appears in the store list with its size and origin (SD-015)", viewport,
+        done && listed && /4\.0 GB · llama · context 8192 · downloaded from Hugging Face/.test(row) && /“model:latest” is in the model store/.test(await status.innerText()), row);
+      await page.waitForTimeout(500);
+      check("the model chooser reloads its list when the store changes (SD-015)", viewport, state.modelsReads >= 1, `reads ${state.modelsReads}`);
+      await pull.scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-store-completed");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check("the model store panel does not overflow the page sideways (SD-015)", viewport, overflow <= 0, `overflow ${overflow}px`);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 // TGT-003 / TGT-002: the GIS, OCR / page review, Code and Artifacts workspaces. Each request goes through the tool
 // gate in the UI (Allow binds to the argument digest, then an explicit Run) and the result is drawn as a purpose-built
 // view, not raw JSON. Inputs are local: a USGS GeoJSON fixture, a generated PNG and a throwaway git repository.
@@ -2063,6 +2177,8 @@ try {
     await specializedWorkspacesScenario(browser, base, "workspaces-iphone", iphoneProfile());
     await deviceOfflineScenario(browser, base, "offline-desktop", desktopProfile());
     await deviceOfflineScenario(browser, base, "offline-iphone", iphoneProfile());
+    await modelStoreScenario(browser, base, "models-desktop", desktopProfile());
+    await modelStoreScenario(browser, base, "models-iphone", iphoneProfile());
     const headers = (await fetch(`${base}/`)).headers;
     check("security headers served with the UI", "desktop", headers.get("x-frame-options") === "DENY" && (headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"));
   }

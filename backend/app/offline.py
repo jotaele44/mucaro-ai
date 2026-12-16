@@ -151,6 +151,18 @@ def build_offline_manifest(*, system_offline: bool = False, cfg: Settings = sett
                 independence_actions=actions,
             )
         )
+    # Not a tool: only the operator starts a pull, from the command line or the authenticated API.
+    rows.append(
+        _row(
+            "models.pull",
+            "Download a GGUF model from Hugging Face into the model store, when the operator asks",
+            True,
+            None,
+            True,
+            system_offline,
+            independence_actions=(KEEP_EXPLICIT_NETWORK_GATE,),
+        )
+    )
     for tool in TOOL_REGISTRY.values():
         dependency_kind, dependency = _TOOL_LOCAL_DEPENDENCIES.get(tool.name, (None, None))
         present = _dependency_present(dependency_kind, dependency)

@@ -2,17 +2,19 @@ import React, { useEffect, useState } from "react";
 import { api } from "../../api.js";
 import { CleartextNotice } from "../CleartextNotice.jsx";
 import { ModelSetup, modelOf } from "../ModelSetup.jsx";
+import { ModelStore } from "../ModelStore.jsx";
 import { VoiceSettings } from "../VoiceSettings.jsx";
 import { ConnectorSettings } from "../ConnectorSettings.jsx";
 import { NotificationSettings } from "../NotificationSettings.jsx";
 import { useOnline } from "../../online.js";
 
-// One settings home (TGT-033): model, voice input, connectors, notifications, retrieval, access token and offline capability view.
+// One settings home (TGT-033): model, model store, voice input, connectors, notifications, retrieval, access token and offline capability view.
 export function SettingsWorkspace({ options, onOptionsChange, announce }) {
   const [manifest, setManifest] = useState(null);
   const [config, setConfig] = useState(null);
   const [token, setToken] = useState(api.getOperatorToken());
   const [error, setError] = useState(null);
+  const [storeVersion, setStoreVersion] = useState(0);
   const online = useOnline();
 
   useEffect(() => {
@@ -37,8 +39,11 @@ export function SettingsWorkspace({ options, onOptionsChange, announce }) {
         value={modelOf(options)}
         onChange={(model) => onOptionsChange({ ...options, ...model })}
         announce={announce}
+        refreshKey={storeVersion}
       />
       <p className="muted small">Each chat keeps the model it was started with; change it from the chat's Model button.</p>
+
+      <ModelStore announce={announce} onChanged={() => setStoreVersion((version) => version + 1)} />
 
       <VoiceSettings announce={announce} />
 

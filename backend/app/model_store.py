@@ -8,8 +8,9 @@ Layout under the models directory (``<data dir>/models`` unless ``MUCARO_AI_MODE
 
 A blob is named by the SHA-256 of its bytes and is written once. A manifest names a model and lists the blobs it is
 made of, so two references can share a blob and removing one reference deletes a blob only when no other manifest
-uses it. This module makes no network request and starts no process: weights enter only through ``import_model``,
-which copies a local file the operator named from a folder Mucaro has been granted.
+uses it. This module makes no network request and starts no process. Weights enter through ``import_model``, which
+copies a local file the operator named from a folder Mucaro has been granted, or through ``adopt_download``, which
+names a file that ``model_download`` fetched and checked against its published sha256.
 """
 from __future__ import annotations
 
@@ -152,12 +153,18 @@ def _read_manifest(path: Path) -> dict[str, Any]:
     return manifest
 
 
-def _write_manifest(cfg: Settings, manifest: dict[str, Any]) -> dict[str, Any]:
+def _checked(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Seal a manifest and check it against its schema, without writing anything."""
     sealed = _seal(manifest)
     try:
         validate_contract("model_manifest", sealed, root=APPLICATION_ROOT)
     except ContractViolation as exc:
         raise ModelStoreError("ERROR_MODEL_MANIFEST_INVALID", str(exc)) from exc
+    return sealed
+
+
+def _write_manifest(cfg: Settings, manifest: dict[str, Any]) -> dict[str, Any]:
+    sealed = _checked(manifest)
     path = _manifest_path(cfg, sealed["namespace"], sealed["model"], sealed["tag"])
     write_json(path, sealed)
     with contextlib.suppress(OSError):
@@ -295,8 +302,7 @@ def import_model(
         if unknown or not capabilities:
             raise ModelStoreError("ERROR_MODEL_CAPABILITY_UNKNOWN", ", ".join(unknown) or "no capability given")
 
-    stem = re.sub(r"[^a-z0-9._-]+", "-", path.stem.lower()).strip("-._") or "model"
-    namespace, name, tag = parse_ref(ref or stem[:80])
+    namespace, name, tag = parse_ref(ref or default_name_for(path.name))
     reference = format_ref(namespace, name, tag)
     if not replace and _manifest_path(cfg, namespace, name, tag).exists():
         raise ModelStoreError("ERROR_MODEL_EXISTS", reference)
@@ -308,47 +314,17 @@ def import_model(
         raise ModelStoreError("ERROR_MODEL_STORE_DISK_FULL", f"need {size} bytes, {free} free")
 
     partial, digest, copied = _copy_into_partial(path, cfg)
-    try:
-        # The source could have changed between the first parse and the copy, so the copy is what gets described.
-        try:
-            gguf = summarize_gguf(partial)
-        except GGUFError as exc:
-            raise ModelStoreError(exc.status, exc.detail) from exc
-        if gguf["kind"] in {"projector", "adapter"}:
-            raise ModelStoreError("ERROR_MODEL_IMPORT_NOT_A_MODEL", f"this file is a {gguf['kind']}, not a model")
-        with _store_lock(cfg):
-            if not replace and _manifest_path(cfg, namespace, name, tag).exists():
-                raise ModelStoreError("ERROR_MODEL_EXISTS", reference)
-            blob = _blob_path(cfg, digest)
-            reused = blob.is_file()
-            if reused:
-                partial.unlink()
-            else:
-                os.replace(partial, blob)
-            layers = [{"role": "weights", "digest": digest, "size": copied}]
-            manifest = _write_manifest(
-                cfg,
-                {
-                    "schema_version": MANIFEST_SCHEMA_VERSION,
-                    "ref": reference,
-                    "namespace": namespace,
-                    "model": name,
-                    "tag": tag,
-                    "created_at": utc_now(),
-                    "layers": layers,
-                    "origin": {"kind": "local_import", "repo": None, "revision": None, "filename": path.name},
-                    "base": None,
-                    "gguf": gguf,
-                    "capabilities": sorted(set(capabilities)) if capabilities else _capabilities_for(layers, gguf["kind"]),
-                    "parameters": {},
-                    "system": None,
-                    "template": None,
-                },
-            )
-            collected = _collect_garbage(cfg) if replace else []
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            partial.unlink()
+    # The source could have changed between the first parse and the copy, so the copy is what gets described.
+    manifest, reused, collected = _adopt_partial(
+        partial,
+        digest,
+        copied,
+        (namespace, name, tag),
+        {"kind": "local_import", "repo": None, "revision": None, "filename": path.name},
+        cfg,
+        replace=replace,
+        capabilities=capabilities,
+    )
     record_governance_event(
         "MODEL_IMPORTED",
         actor,
@@ -361,6 +337,126 @@ def import_model(
         "blob_reused": reused,
         "blobs_removed": collected,
     }
+
+
+def _adopt_partial(
+    partial: Path,
+    digest: str,
+    size: int,
+    parts: tuple[str, str, str],
+    origin: dict[str, Any],
+    cfg: Settings,
+    *,
+    replace: bool,
+    capabilities: list[str] | None,
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Describe a hashed file in ``partial/``, promote it into ``blobs/`` and write its manifest.
+
+    The caller has already hashed the file: ``digest`` and ``size`` are what it measured. The file is parsed here as
+    untrusted GGUF, and it is always gone from ``partial/`` when this returns or raises.
+    """
+    namespace, name, tag = parts
+    reference = format_ref(namespace, name, tag)
+    try:
+        try:
+            gguf = summarize_gguf(partial)
+        except GGUFError as exc:
+            raise ModelStoreError(exc.status, exc.detail) from exc
+        if gguf["kind"] in {"projector", "adapter"}:
+            raise ModelStoreError("ERROR_MODEL_IMPORT_NOT_A_MODEL", f"this file is a {gguf['kind']}, not a model")
+        layers = [{"role": "weights", "digest": digest, "size": size}]
+        # Checked against the schema before anything is promoted, so a manifest that cannot be written never
+        # leaves weights in blobs/ with no name.
+        sealed = _checked(
+            {
+                "schema_version": MANIFEST_SCHEMA_VERSION,
+                "ref": reference,
+                "namespace": namespace,
+                "model": name,
+                "tag": tag,
+                "created_at": utc_now(),
+                "layers": layers,
+                "origin": origin,
+                "base": None,
+                "gguf": gguf,
+                "capabilities": sorted(set(capabilities)) if capabilities else _capabilities_for(layers, gguf["kind"]),
+                "parameters": {},
+                "system": None,
+                "template": None,
+            }
+        )
+        with _store_lock(cfg):
+            if not replace and _manifest_path(cfg, namespace, name, tag).exists():
+                raise ModelStoreError("ERROR_MODEL_EXISTS", reference)
+            blob = _blob_path(cfg, digest)
+            reused = blob.is_file()
+            if reused:
+                partial.unlink()
+            else:
+                os.replace(partial, blob)
+                with contextlib.suppress(OSError):
+                    blob.chmod(0o600)
+            try:
+                manifest = _write_manifest(cfg, sealed)
+            except BaseException:
+                if not reused:
+                    with contextlib.suppress(OSError):
+                        blob.unlink()
+                raise
+            collected = _collect_garbage(cfg) if replace else []
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            partial.unlink()
+    return manifest, reused, collected
+
+
+def default_name_for(filename: str) -> str:
+    """The model name a file gets when the operator gives none: its stem, lower-cased, with unsafe characters dashed."""
+    stem = re.sub(r"[^a-z0-9._-]+", "-", Path(filename).stem.lower()).strip("-._") or "model"
+    return stem[:80]
+
+
+def pull_partial_dir(cfg: Settings = settings) -> Path:
+    """Where an unfinished download is kept. Created on demand, mode 0700."""
+    _ensure_dirs(cfg)
+    return _partial_dir(cfg)
+
+
+def has_blob(digest: str, cfg: Settings = settings) -> bool:
+    return _blob_path(cfg, digest).is_file()
+
+
+def adopt_download(
+    partial: Path | None,
+    *,
+    digest: str,
+    size: int,
+    ref: str,
+    origin: dict[str, Any],
+    cfg: Settings = settings,
+    replace: bool = False,
+) -> dict[str, Any]:
+    """Name a downloaded file that the caller has already checked against its published size and sha256.
+
+    ``partial`` is a file in ``partial/``; pass ``None`` when a blob with this digest is already in the store, in
+    which case only the manifest is written. The caller records the audit event.
+    """
+    namespace, name, tag = parse_ref(ref)
+    _ensure_dirs(cfg)
+    if partial is None:
+        blob = _blob_path(cfg, digest)
+        if not blob.is_file():
+            raise ModelStoreError("ERROR_MODEL_BLOB_MISSING", digest)
+        # Hard-link the stored blob into partial/ so the shared path can describe and "promote" it unchanged.
+        partial = _partial_dir(cfg) / f"reuse-{secrets.token_hex(8)}.part"
+        try:
+            os.link(blob, partial)
+        except OSError:
+            shutil.copyfile(blob, partial)
+    manifest, reused, collected = _adopt_partial(
+        partial, digest, size, (namespace, name, tag), origin, cfg, replace=replace, capabilities=None
+    )
+    return {"model": _summary(cfg, manifest), "blob_reused": reused, "blobs_removed": collected}
 
 
 def copy_model(source: str, destination: str, cfg: Settings = settings, *, actor: str = "user") -> dict[str, Any]:

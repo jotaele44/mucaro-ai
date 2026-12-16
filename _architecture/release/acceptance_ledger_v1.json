@@ -3163,7 +3163,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented. The engine build is pinned (packaging/engine/llama-cpp.json) and scripts/certify_model_engine.py runs the real pinned llama-server with a real tiny model on Linux x86-64 CPU (workflow engine-live-cert.yml). The macOS build stages the pinned engine into the app under runtime/bin and records a bundled_engine check that does not gate the build. Not done: no run of the bundled engine inside the packaged app on Apple Silicon, no Metal run, no run with a model of useful size, so no gate or evidence is claimed and the state stays OPEN."
+      "notes": "OPEN: supervisor, scheduler and the builtin_engine provider are implemented. The engine build is pinned (packaging/engine/llama-cpp.json) and scripts/certify_model_engine.py runs the real pinned llama-server with a real tiny model on Linux x86-64 CPU (workflow engine-live-cert.yml). The macOS build stages the pinned engine into the app under runtime/bin and its bundled_engine check gates the build; on Apple Silicon that check passed for commit 76103d6 (12 files, arm64, llama-server --version exits 0, app reports ENGINE_AVAILABLE). scripts/verify_macos_app.py now imports the pinned test model and requires one chat answer from the bundled engine. Not done: no recorded answer from the bundled engine on Apple Silicon yet, no Metal run, no run with a model of useful size, so no gate or evidence is claimed and the state stays OPEN."
     },
     {
       "requirement_id": "SD-015",
@@ -3173,9 +3173,15 @@
       "implementation_refs": [
         "backend/app/gguf_meta.py",
         "backend/app/model_store.py",
+        "backend/app/model_download.py",
         "backend/app/engine_cli.py",
         "schemas/model_manifest.schema.json",
-        "backend/tests/test_model_store.py"
+        "backend/tests/test_model_store.py",
+        "backend/tests/test_model_download.py",
+        "frontend/src/components/ModelStore.jsx",
+        "frontend/src/modelPulls.js",
+        "frontend/tests/modelPulls.test.mjs",
+        "qa/rendered/rendered_qa.mjs"
       ],
       "dependencies": [],
       "positive_gate": null,
@@ -3185,7 +3191,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: the store (import, list, show, copy, remove) is implemented and tested on generated GGUF headers. Not done: download from Hugging Face (Phase 3); the header reader has not been run on a real model file."
+      "notes": "OPEN: the store (import, list, show, copy, remove) and pull from Hugging Face (resolve to a commit, https with Hugging Face hosts only, resume, size and sha256 check, CLI and API) are implemented. Pull is tested against a loopback stand-in for the Hub, not in CI against Hugging Face; one manual run against Hugging Face on 2026-12-15 pulled the 1,185,376-byte test model (interrupted, resumed, sha256 270cba1b... verified) and the Linux engine answered with it. The app's Settings has a model store panel (list, remove, download with progress, cancel, resume, delete partial downloads), covered by rendered QA with the download answered by the harness and run once by hand against Hugging Face in a browser on 2026-12-15; it has not been run inside the packaged macOS window. Not done: gated or private repositories; models split across files; an interrupted multi-gigabyte pull on a real network."
     },
     {
       "requirement_id": "SD-016",

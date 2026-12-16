@@ -1428,10 +1428,16 @@ store that holds model files, and an engine that runs one of them.
 Status: the store and the engine are implemented. `scripts/certify_model_engine.py` runs the real, pinned
 `llama-server` with a real model file on Linux x86-64 (CPU): it loads, answers, streams, refuses requests without
 its key, restarts after being killed and unloads. That model is a 260-thousand-parameter test model, so answer
-quality is not assessed. Not yet verified: Apple Silicon and Metal, and the engine inside the packaged macOS app. The macOS build
-now places the pinned engine inside the app and records, without failing the build, whether it is present and
-starts; that record is the first evidence to read after a macOS build.
-Models cannot be downloaded yet (import a file you already have).
+quality is not assessed. The macOS build places the pinned engine inside the app and fails if it is missing or does
+not start; on Apple Silicon that check has passed (build of commit `76103d6`). Not yet verified: the bundled engine
+answering a prompt on Apple Silicon (the macOS app check now requires it, with the same test model), Metal use, and
+any model of useful size.
+Models are downloaded with `mucaro pull` (below) or imported from a file you already have. Pull is tested
+against a stand-in for Hugging Face in the test suite, and was run by hand against Hugging Face once, with a 1 MB
+test model (interrupted, continued, verified, then answered by the engine). A download of several gigabytes has
+not been tried. In the app, the same download is under Settings, "Models on this device": it shows progress, can be
+cancelled and continued, and lists and removes stored models. That panel has not been run inside the packaged macOS
+window.
 
 ### Model store
 
@@ -1445,6 +1451,45 @@ move it). A file is stored once, under its SHA-256, and named by a reference `[n
 | `mucaro engine show MODEL` | Show one model and its manifest |
 | `mucaro engine cp SOURCE DESTINATION` | Give a model a second name; the weights are not copied |
 | `mucaro engine rm MODEL` | Remove a name; the weights are deleted when no other name uses them |
+
+### Pull a model from Hugging Face
+
+```bash
+mucaro pull hf.co/<org>/<repo>:Q4_K_M            # the one file with that quantization label
+mucaro pull hf.co/<org>/<repo>:model.Q4_K_M.gguf # a file by name
+mucaro pull hf.co/<org>/<repo>@<revision> --name my-model
+```
+
+`mucaro pull` is the short form of `mucaro engine pull`; it prints a progress line (`--format json` prints only the
+result). The source is always `hf.co/<org>/<repo>`, then optionally `:` and a file name or quantization label, then
+optionally `@` and a branch, tag or commit. If the label matches no file or more than one, the command stops and
+lists the files; it never picks for you.
+
+What a pull does:
+
+1. Asks Hugging Face which commit the revision is, and the size and SHA-256 it publishes for the file.
+2. Downloads the file from that commit over https. A redirect is followed only to `huggingface.co` or a host
+   ending in `.hf.co`; private and loopback addresses are refused.
+3. Keeps unfinished bytes in `<models dir>/partial`. Stop it with Ctrl-C, or lose the connection, and the same
+   command continues from where it stopped. If the file changed on the server, it starts again from zero.
+4. Accepts the file only if its size and SHA-256 equal the published values, then reads it as a GGUF file. A file
+   that fails is deleted.
+5. Stores it under `--name`, or under the file name when no name is given. `--replace` overwrites an existing name.
+
+Not supported: gated or private repositories (Mucaro sends no sign-in token), models split across several files,
+any source other than Hugging Face. The largest file accepted is 100 GB; set `MUCARO_AI_MODEL_PULL_MAX_BYTES` to
+change that. A pull starts only when you run this command or use the API below with the operator token. It is not
+a tool, so an agent cannot start one.
+
+| Command or route | Purpose |
+|---|---|
+| `mucaro pull SOURCE [--name REF] [--replace]` | Download, verify and store one model |
+| `mucaro pull --discard-partials` | Delete unfinished downloads |
+| `POST /engine/models/pull` `{source, name, replace}` | Start a pull in the running app; one at a time. Returns its id |
+| `GET /engine/pulls`, `GET /engine/pulls/{id}` | Pulls of this app session and unfinished downloads on disk |
+| `GET /engine/pulls/{id}/events/stream` | Progress as server-sent events |
+| `POST /engine/pulls/{id}/cancel` | Stop a pull; its bytes are kept |
+| `POST /engine/pulls/discard-partials` | Delete unfinished downloads |
 
 ### Engine
 

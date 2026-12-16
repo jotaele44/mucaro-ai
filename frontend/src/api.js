@@ -168,11 +168,11 @@ async function request(path, options = {}) {
 const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
 /**
- * Follow a run's server-sent events with fetch (EventSource cannot send the auth header).
- * Resumes from `after`; calls onEvent for each event. Resolves with the closing event on `end`/`timeout`, and with
- * null when the server closed the stream without one. Rejects when the connection fails or goes quiet for idleMs.
+ * Read one server-sent event stream with fetch (EventSource cannot send the auth header). Calls onEvent for each
+ * event. Resolves with the closing event on `end`/`timeout`, and with null when the server closed the stream without
+ * one. Rejects when the connection fails or goes quiet for idleMs.
  */
-export async function streamRunEvents(runId, after, onEvent, signal, { idleMs = STREAM_IDLE_MS } = {}) {
+async function readEventStream(path, onEvent, signal, idleMs) {
   const inner = new AbortController();
   const forwardAbort = () => inner.abort();
   if (signal?.aborted) inner.abort();
@@ -188,7 +188,7 @@ export async function streamRunEvents(runId, after, onEvent, signal, { idleMs = 
   };
   try {
     arm();
-    const res = await fetch(`${API_BASE}/work-runs/${runId}/events/stream?after=${after}`, { headers: authHeaders(), signal: inner.signal });
+    const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders(), signal: inner.signal });
     if (!res.ok) throw await errorFrom(res);
     if (!res.body) throw new ApiError(String(res.status), "Event stream unavailable.", "INTERNAL_FAILURE");
     const reader = res.body.getReader();
@@ -229,6 +229,16 @@ export async function streamRunEvents(runId, after, onEvent, signal, { idleMs = 
   }
 }
 
+/** Follow a run's events, resuming from `after`. See readEventStream for how it ends. */
+export function streamRunEvents(runId, after, onEvent, signal, { idleMs = STREAM_IDLE_MS } = {}) {
+  return readEventStream(`/work-runs/${runId}/events/stream?after=${after}`, onEvent, signal, idleMs);
+}
+
+/** Follow a model download's events ({ seq, type, at, data }), resuming after event number `after`. */
+export function streamPullEvents(pullId, after, onEvent, signal, { idleMs = STREAM_IDLE_MS } = {}) {
+  return readEventStream(`/engine/pulls/${encodeURIComponent(pullId)}/events/stream?after=${after}`, onEvent, signal, idleMs);
+}
+
 export const api = {
   getOperatorToken: () => operatorToken,
   tokenIsLaunchManaged: () => launchManaged,
@@ -253,6 +263,13 @@ export const api = {
   config: () => request("/config"),
   models: () => request("/models"),
   saveModelSettings: (payload) => request("/models/settings", json("PUT", payload)),
+  // Mucaro's own model store, and downloads into it. A download is only ever started by the person, from Hugging Face.
+  engineModels: () => request("/engine/models"),
+  removeEngineModel: (ref) => request(`/engine/models/${ref.split("/").map(encodeURIComponent).join("/")}`, { method: "DELETE" }),
+  pullModel: (source, { name, replace = false } = {}) => request("/engine/models/pull", json("POST", { source, name: name || null, replace })),
+  pulls: () => request("/engine/pulls"),
+  cancelPull: (pullId) => request(`/engine/pulls/${encodeURIComponent(pullId)}/cancel`, json("POST")),
+  discardPartials: () => request("/engine/pulls/discard-partials", json("POST")),
   // Voice input: whether a speech-to-text server is set, and a recording turned into text (the audio is not kept).
   speech: () => request("/speech"),
   transcribe: (blob, language) => {

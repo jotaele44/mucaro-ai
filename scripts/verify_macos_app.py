@@ -6,6 +6,8 @@ launches it through LaunchServices (``open``, the path a Finder double-click tak
 native window shown, GUI running with the launch token, private API refused without it, the
 representative workflow (ingest -> ask -> cited answer -> export), quit and relaunch with data
 persisted, one instance per data directory, graceful SIGTERM, and reinstall keeping user data.
+It also proves the bundled model engine works (SD-014): a pinned test model is imported and the
+built-in engine answers one message in a chat. The model is used by this check only, never shipped.
 
 Any OS (``--executable``): the same API workflow, restart and lock checks against a frozen tree
 started headless (``--no-window``); no window or LaunchServices claims are made in this mode.
@@ -16,6 +18,7 @@ The launch token is read from the private instance file and never written to the
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -36,6 +39,12 @@ BUNDLE_ID = "ai.mucaro.app"
 SCHEMA_VERSION = "mucaro-macos-app-e2e/1.0"
 FACT = "The Guajataca test reservoir gauge was recalibrated on 14 March 2031 by team Alder."
 QUESTION = "When was the Guajataca test reservoir gauge recalibrated?"
+ENGINE_PROVIDER = "builtin_engine"
+ENGINE_MODEL_REF = "packaged-app-check"
+# Shares no word with FACT, so the chat answers without sources: the test model is too small to follow citation rules.
+ENGINE_PROMPT = "Once upon a time"
+ENGINE_ANSWER_SECONDS = 180.0
+ROOT = Path(__file__).resolve().parents[1]
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -187,7 +196,7 @@ def workflow(base: str, token: str) -> dict[str, Any]:
     for row in (manifest or {}).get("capabilities", []) if status == 200 else []:
         capabilities.setdefault(str(row.get("state_now")), []).append(str(row.get("capability")))
     result["offline_manifest"] = {state: sorted(names) for state, names in sorted(capabilities.items())}
-    # Recorded, not gating: the bundled model engine is unverified on Apple Silicon until this reports it available (SD-014).
+    # What the app reports about its engine; the gating proof is the model run in engine_answer().
     status, loaded = call(base, "GET", "/engine/ps", token=token)
     engine = (loaded or {}).get("engine") if status == 200 and isinstance(loaded, dict) else None
     result["builtin_engine"] = (
@@ -208,6 +217,130 @@ def workflow(base: str, token: str) -> dict[str, Any]:
     return result
 
 
+def fetch_engine_model(destination: Path) -> Path:
+    """Download the pinned test model (URL, size and sha256 from packaging/engine/llama-cpp.json)."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from backend.app.config import Settings
+    from backend.app.engine_source import fetch_test_model
+    from backend.app.model_engine import EngineError
+
+    with tempfile.TemporaryDirectory(prefix="mucaro-engine-check-") as scratch:
+        root = Path(scratch)
+        cfg = Settings(
+            project_root=root,
+            data_dir=root / "data",
+            input_dir=root / "data" / "input",
+            processed_dir=root / "data" / "processed",
+            export_dir=root / "data" / "exports",
+            index_dir=root / "data" / "indexes",
+            sqlite_path=root / "data" / "processed" / "engine-check.sqlite3",
+            default_model_provider="mock",
+            default_model_name="mock",
+        )
+        cfg.ensure_dirs()
+        destination.mkdir(parents=True, exist_ok=True)
+        try:
+            return fetch_test_model(destination, cfg=cfg)
+        except EngineError as exc:
+            raise VerificationError(f"test model download failed: {exc.status} {exc.detail}") from exc
+
+
+def engine_answer(base: str, token: str, model_file: Path) -> dict[str, Any]:
+    """Import a model and get one chat answer from the built-in engine, through the API the GUI uses."""
+    result: dict[str, Any] = {"ok": False, "model_sha256": hashlib.sha256(model_file.read_bytes()).hexdigest(), "model_bytes": model_file.stat().st_size}
+    folder = Path(tempfile.mkdtemp(prefix="mucaro-engine-model-"))
+    granted = False
+    try:
+        copy = folder / model_file.name
+        shutil.copyfile(model_file, copy)
+        status, grant = call(base, "POST", "/permissions/directories/grant", token=token, body={"path": str(folder), "reason": "Packaged app check: import the test model"})
+        granted = status == 200
+        result["grant_status"] = status
+        if not granted:
+            result["status"] = "ENGINE_RUN_GRANT_FAILED"
+            result["detail"] = str(grant)[:300]
+            return result
+        status, imported = call(base, "POST", "/engine/models/import", token=token, body={"path": str(copy), "name": ENGINE_MODEL_REF, "replace": True})
+        result["import_status"] = (imported or {}).get("status") if isinstance(imported, dict) else f"HTTP_{status}"
+        if status != 200:
+            result["status"] = "ENGINE_RUN_IMPORT_FAILED"
+            result["detail"] = str(imported)[:300]
+            return result
+        model = str(imported["model"].get("ref") or imported["model"].get("name") or ENGINE_MODEL_REF)
+        result["model"] = model
+        status, conversation = call(base, "POST", "/conversations", token=token, body={"title": "Packaged app engine check"})
+        conversation_id = conversation["conversation_id"]
+        started = time.monotonic()
+        status, submitted = call(
+            base, "POST", f"/conversations/{conversation_id}/messages", token=token,
+            body={"prompt": ENGINE_PROMPT, "mode": "ask", "idempotency_key": uuid.uuid4().hex, "options": {"model_provider": ENGINE_PROVIDER, "model_name": model}},
+        )
+        if status != 200:
+            result["status"] = "ENGINE_RUN_MESSAGE_REFUSED"
+            result["detail"] = str(submitted)[:300]
+            return result
+        run_id = submitted["run"]["run_id"]
+        deadline = started + ENGINE_ANSWER_SECONDS
+        run: dict[str, Any] = {}
+        events: list[dict[str, Any]] = []
+        while time.monotonic() < deadline:
+            _, payload = call(base, "GET", f"/work-runs/{run_id}/events", token=token)
+            run, events = payload["run"], payload["events"]
+            if run["state"] in {"COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"}:
+                break
+            time.sleep(0.5)
+        answer = "".join(str(event["data"].get("text", "")) for event in events if event["type"] == "text_delta")
+        errors = [str(event["data"].get("status") or event["data"].get("error") or "")[:200] for event in events if event["type"] in {"error", "warning"}]
+        _, loaded = call(base, "GET", "/engine/ps", token=token)
+        rows = (loaded or {}).get("loaded") or [] if isinstance(loaded, dict) else []
+        _, stored = call(base, "GET", f"/conversations/{conversation_id}", token=token)
+        turns = (stored or {}).get("turns") or [] if isinstance(stored, dict) else []
+        trace = next((turn["answer_trace"] for turn in reversed(turns) if turn.get("role") == "assistant" and isinstance(turn.get("answer_trace"), dict)), {})
+        provider = trace.get("model_provider")
+        unload_status, unloaded = call(base, "POST", "/engine/unload", token=token, body={"model": model})
+        _, after = call(base, "GET", "/engine/ps", token=token)
+        result.update(
+            {
+                "run_state": run.get("state"),
+                "run_error": run.get("error"),
+                "seconds": round(time.monotonic() - started, 3),
+                "answer_chars": len(answer),
+                "grounding": trace.get("grounding") or "SOURCES",
+                "model_provider": provider,
+                "warnings": errors,
+                "loaded_during_run": [{key: row.get(key) for key in ("model", "alive", "size_bytes", "context_tokens")} for row in rows],
+                "unload_status": (unloaded or {}).get("status") if isinstance(unloaded, dict) else f"HTTP_{unload_status}",
+                "loaded_after_unload": len((after or {}).get("loaded") or []) if isinstance(after, dict) else None,
+            }
+        )
+        result["ok"] = bool(
+            result["run_state"] == "COMPLETED"
+            and result["answer_chars"] > 0
+            and provider == ENGINE_PROVIDER
+            and any(row.get("alive") for row in rows)
+            and unload_status == 200
+            and result["loaded_after_unload"] == 0
+        )
+        result["status"] = "ENGINE_ANSWERED" if result["ok"] else "ENGINE_RUN_FAILED"
+        return result
+    finally:
+        if granted:
+            call(base, "POST", "/permissions/directories/revoke", token=token, body={"path": str(folder)})
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def engine_step(base: str, token: str, model_file: Path | None, *, skip: bool) -> dict[str, Any]:
+    if skip:
+        return {"ok": True, "skipped": True, "status": "ENGINE_RUN_SKIPPED_BY_OPTION"}
+    if model_file is None:
+        return {"ok": False, "status": "ENGINE_RUN_MODEL_NOT_PROVIDED"}
+    try:
+        return engine_answer(base, token, model_file)
+    except (KeyError, TypeError, AttributeError, OSError) as exc:
+        return {"ok": False, "status": "ENGINE_RUN_ERROR", "detail": f"{type(exc).__name__}: {exc}"[:300]}
+
+
 def persisted(base: str, token: str, first: dict[str, Any]) -> dict[str, Any]:
     conversation_status, conversation = call(base, "GET", f"/conversations/{first['conversation_id']}", token=token)
     source_status, _ = call(base, "GET", f"/sources/{first['source_id']}", token=token)
@@ -215,7 +348,7 @@ def persisted(base: str, token: str, first: dict[str, Any]) -> dict[str, Any]:
     return {"conversation_status": conversation_status, "turns": turns, "source_status": source_status, "ok": conversation_status == 200 and turns >= 2 and source_status == 200}
 
 
-def headless(executable: Path, data_dir: Path) -> dict[str, Any]:
+def headless(executable: Path, data_dir: Path, *, engine_model: Path | None = None) -> dict[str, Any]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("MUCARO_AI_")}
     command = [str(executable), "--no-window", "--data-dir", str(data_dir)]
     receipt: dict[str, Any] = {"mode": "HEADLESS_FROZEN_TREE", "window_claims": "NONE"}
@@ -225,6 +358,8 @@ def headless(executable: Path, data_dir: Path) -> dict[str, Any]:
         receipt["security"] = wait_security(data_dir)
         base = f"http://127.0.0.1:{instance['port']}"
         receipt["workflow"] = workflow(base, instance["token"])
+        if engine_model is not None:
+            receipt["engine_answer"] = engine_step(base, instance["token"], engine_model, skip=False)
         second = subprocess.run([str(executable), "--smoke", "--data-dir", str(data_dir)], env=env, capture_output=True, text=True, timeout=60, check=False)
         receipt["single_instance"] = {"second_exit": second.returncode, "ok": second.returncode == 3}
     finally:
@@ -278,7 +413,7 @@ def quit_app(pid: int) -> dict[str, Any]:
     return {"method": "SIGTERM_AFTER_QUIT_EVENT_FAILED", "ok": wait_exit(pid, 30), "quit_event_stderr": quit_event.stderr.strip()[-300:]}
 
 
-def macos(zip_path: Path, install_root: Path, output: Path) -> dict[str, Any]:
+def macos(zip_path: Path, install_root: Path, output: Path, *, engine_model: Path | None = None, skip_engine_run: bool = False) -> dict[str, Any]:
     data_dir = macos_data_dir()
     receipt: dict[str, Any] = {"mode": "MACOS_LAUNCHSERVICES", "data_dir": str(data_dir), "data_dir_preexisting": data_dir.exists()}
     install_root.mkdir(parents=True, exist_ok=True)
@@ -301,6 +436,7 @@ def macos(zip_path: Path, install_root: Path, output: Path) -> dict[str, Any]:
     receipt["screenshot"] = screenshot(main_windows[0]["number"], output.parent / "window.png") if main_windows else {"ok": False, "status": "NO_WINDOW"}
     base = f"http://127.0.0.1:{instance['port']}"
     receipt["workflow"] = workflow(base, instance["token"])
+    receipt["engine_answer"] = engine_step(base, instance["token"], engine_model, skip=skip_engine_run)
 
     launch(app, new_instance=True)
     time.sleep(8)
@@ -330,6 +466,8 @@ def macos(zip_path: Path, install_root: Path, output: Path) -> dict[str, Any]:
 
 def blocking(receipt: dict[str, Any]) -> list[str]:
     names = ["workflow", "single_instance", "relaunch", "sigterm", "security"]
+    if "engine_answer" in receipt:
+        names.append("engine_answer")
     if receipt["mode"] == "MACOS_LAUNCHSERVICES":
         names += ["install", "window", "quit", "reinstall"]
         failures = [name for name in names if not receipt.get(name, {}).get("ok")]
@@ -348,6 +486,10 @@ def main() -> int:
     target.add_argument("--executable", type=Path, help="Any OS: a frozen tree's launcher, run headless.")
     parser.add_argument("--install-root", type=Path, default=Path.home() / "Applications")
     parser.add_argument("--data-dir", type=Path, help="Headless mode only (default: a fresh temporary directory).")
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument("--engine-model", type=Path, help="A GGUF model file for the built-in engine run.")
+    model.add_argument("--fetch-engine-model", action="store_true", help="Download the pinned test model for the built-in engine run.")
+    model.add_argument("--skip-engine-run", action="store_true", help="macOS: do not run a model with the built-in engine (recorded in the receipt).")
     parser.add_argument("--head", default="UNKNOWN_HEAD")
     parser.add_argument("--output", type=Path, required=True, help="Receipt path (JSON).")
     args = parser.parse_args()
@@ -355,13 +497,18 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     started = datetime.now(UTC).isoformat()
     try:
+        if args.zip and sys.platform != "darwin":
+            raise VerificationError("--zip verification needs macOS")
+        engine_model = args.engine_model.resolve() if args.engine_model else None
+        if args.fetch_engine_model:
+            engine_model = fetch_engine_model(args.output.parent / "engine-model")
+        if engine_model is not None and not engine_model.is_file():
+            raise VerificationError(f"engine model not found: {engine_model}")
         if args.zip:
-            if sys.platform != "darwin":
-                raise VerificationError("--zip verification needs macOS")
-            receipt = macos(args.zip.resolve(), args.install_root.expanduser(), args.output)
+            receipt = macos(args.zip.resolve(), args.install_root.expanduser(), args.output, engine_model=engine_model, skip_engine_run=args.skip_engine_run)
         else:
             data_dir = args.data_dir or Path(tempfile.mkdtemp(prefix="mucaro-e2e-"))
-            receipt = headless(args.executable.resolve(), data_dir)
+            receipt = headless(args.executable.resolve(), data_dir, engine_model=engine_model)
         failures = blocking(receipt)
         status = "MACOS_APP_E2E_PASS" if not failures and receipt["mode"] == "MACOS_LAUNCHSERVICES" else "HEADLESS_E2E_PASS" if not failures else "E2E_FAIL"
     except (VerificationError, subprocess.SubprocessError, OSError, KeyError) as exc:

@@ -32,11 +32,17 @@ the folder yourself if you want your data gone.
 - The app includes Python, the GUI, the schemas and the GIS libraries. The
   build also places a pinned llama.cpp `llama-server` (MIT licence, text at
   `runtime/bin/LICENSE.llama-cpp`) inside the app as the built-in model
-  engine. **This bundled engine has not yet been verified on Apple Silicon:**
-  the build receipt records a `bundled_engine` check (files present, arm64,
-  `llama-server --version` runs) that does not fail the build, and the app
-  check records what the running app reports under `builtin_engine`. Until a
-  macOS build shows both, treat the built-in engine as unconfirmed.
+  engine. The build fails if that engine cannot be fetched and verified, or if
+  the `bundled_engine` check fails (files present, arm64,
+  `llama-server --version` runs); `--no-engine` builds without it and the
+  receipt says so. The macOS build of commit `76103d6` passed that check on
+  Apple Silicon, and the running app reported the engine as available.
+  **Not yet shown on Apple Silicon: the bundled engine answering a prompt.**
+  The app check now imports a pinned 260-thousand-parameter test model (used
+  by the check only, never shipped) and requires one chat answer from the
+  built-in engine (`engine_answer` in the receipt). Until a macOS run shows
+  that passing, treat model answers from the built-in engine on a Mac as
+  unconfirmed. Metal use and models of useful size are not checked.
 - The app does **not** include:
   - model weights — import a GGUF file with `mucaro engine import` for the
     built-in engine, or run an OpenAI-compatible local server such as Ollama,

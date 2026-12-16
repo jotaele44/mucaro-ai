@@ -20,7 +20,7 @@ const REASONS = {
   LOCAL_MODEL_URL_NOT_LOOPBACK: "This address is not on this computer. Choose “Model on another server” for it.",
   LOCAL_SERVER_LISTS_NO_MODELS: "The server is running but has no model installed. Pull or load a model first.",
   ENGINE_BINARY_NOT_FOUND: "This copy of Mucaro does not include the model engine (llama-server).",
-  ENGINE_STORE_HAS_NO_MODELS: "The model store is empty. Add a model file with “mucaro engine import”.",
+  ENGINE_STORE_HAS_NO_MODELS: "The model store is empty. Download a model under “Models on this device” in Settings.",
   REMOTE_MODEL_URL_NOT_SET: "Enter the server address, then choose Detect models.",
   REMOTE_MODEL_URL_INVALID: "The server address is not a valid http(s) address.",
   REMOTE_MODEL_SERVER_UNREACHABLE: "No model server is answering at this address.",
@@ -47,7 +47,7 @@ function reasonText(code) {
  * `value` is { model_provider, model_name, allow_live, agent }; server address and key are saved on the device
  * that runs Mucaro, the model choice belongs to the chat.
  */
-export function ModelSetup({ value, onChange, announce = () => {}, legend = "Model for this chat" }) {
+export function ModelSetup({ value, onChange, announce = () => {}, legend = "Model for this chat", refreshKey = 0 }) {
   const [providers, setProviders] = useState(null);
   const [urls, setUrls] = useState({ [LOCAL]: "", [REMOTE]: "" });
   const [apiKey, setApiKey] = useState("");
@@ -66,11 +66,16 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
 
   useEffect(() => {
     alive.current = true;
-    api.models().then(apply).catch((err) => alive.current && setError(err));
     return () => {
       alive.current = false;
     };
-  }, [apply]);
+  }, []);
+
+  // `refreshKey` changes when the model store changed (a download finished, a model was removed): the lists are read
+  // again, and an address being typed is left alone.
+  useEffect(() => {
+    api.models().then((payload) => apply(payload, { keepUrls: refreshKey > 0 })).catch((err) => alive.current && setError(err));
+  }, [apply, refreshKey]);
 
   const provider = value.model_provider || "mock";
   const row = (providers || []).find((item) => item.name === provider);
@@ -190,7 +195,7 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
               {!known && <option value="__other" disabled>{chosen} ({isEngine ? "not in the model store" : "not on this server"})</option>}
             </select>
           ) : isEngine ? (
-            <span className="muted small block">No model in the store yet.</span>
+            <span className="muted small block">No model in the store yet. Download one under “Models on this device” in Settings.</span>
           ) : (
             <input
               type="text"
