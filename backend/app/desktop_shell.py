@@ -143,15 +143,36 @@ class LocalService:
         for name in ("uvicorn", "uvicorn.error"):
             logging.getLogger(name).addHandler(handler)
         self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [self.socket]}, name="mucaro-service", daemon=True)
+        self.settings = settings
+        self.model_api: Any = None
+        self.model_api_status = "MODEL_API_OFF"
 
     def start(self, timeout: float = 20.0) -> None:
         self.thread.start()
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.healthy():
+                self._start_model_api()
                 return
             time.sleep(0.1)
         raise RuntimeError("local service did not become healthy")
+
+    def _start_model_api(self) -> None:
+        """Start the model API for other applications when MUCARO_AI_MODEL_API asks for it. Off otherwise.
+
+        A failure here (port taken, not permitted) is logged and never stops the app from starting.
+        """
+        from . import model_api
+
+        if not model_api.enabled_by_environment():
+            return
+        try:
+            self.model_api = model_api.start_listener(self.settings)
+        except model_api.ModelApiListenerError as exc:
+            self.model_api_status = exc.status
+            logging.getLogger("uvicorn.error").warning("model API not started: %s %s", exc.status, exc.detail)
+        else:
+            self.model_api_status = "MODEL_API_LISTENING"
 
     def healthy(self) -> bool:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -162,6 +183,8 @@ class LocalService:
             return False
 
     def stop(self, timeout: float = 10.0) -> None:
+        if self.model_api is not None:
+            self.model_api.stop()
         self.server.should_exit = True
         self.thread.join(timeout)
         # Model engine processes belong to this service; none may outlive it.

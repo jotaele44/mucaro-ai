@@ -1,12 +1,14 @@
 """Scripted stand-in for ``llama-server``, run as a separate process by the engine tests.
 
 It accepts the arguments Mucaro passes, records them, and serves the small part of the API Mucaro uses:
-``GET /health``, ``GET /v1/models`` and ``POST /v1/chat/completions`` (plain, streamed, and with tools). It loads no
-model and generates nothing; replies are fixed. Behaviour is chosen with environment variables:
+``GET /health``, ``GET /v1/models``, ``POST /v1/chat/completions`` (plain, streamed, and with tools),
+``POST /v1/completions`` and ``POST /v1/embeddings``. It loads no model and generates nothing; replies are fixed. Behaviour is chosen with environment variables:
 
 ``FAKE_ENGINE_RECORD``   directory; each start writes ``start-<pid>.json`` with its arguments and LLAMA_* variables
 ``FAKE_ENGINE_MODE``     ``ok`` (default), ``exit_on_start``, ``never_ready``, ``crash_on_chat``,
-                         ``crash_on_chat_once`` (the first process to get a chat request dies, later ones answer)
+                         ``crash_on_chat_once`` (the first process to get a chat request dies, later ones answer),
+                         ``crash_mid_stream`` (a streamed answer stops after its first piece and the process dies),
+                         ``slow_stream`` (a streamed answer sends one piece, then waits until the caller goes away)
 """
 from __future__ import annotations
 
@@ -95,7 +97,7 @@ def main() -> int:
                     os._exit(3)
             if RECORD is not None:
                 with (RECORD / "requests.jsonl").open("a", encoding="utf-8") as handle:
-                    handle.write(json.dumps({"pid": os.getpid(), "payload": payload}) + "\n")
+                    handle.write(json.dumps({"pid": os.getpid(), "path": self.path, "payload": payload}) + "\n")
             usage = {"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16}
             if payload.get("tools"):
                 name = payload["tools"][0]["function"]["name"]
@@ -104,13 +106,50 @@ def main() -> int:
                 ]}
                 self._json(200, {"choices": [{"message": message}], "usage": usage})
                 return
+            if self.path == "/v1/embeddings":
+                inputs = payload.get("input")
+                inputs = inputs if isinstance(inputs, list) else [inputs]
+                data = [{"object": "embedding", "index": index, "embedding": [0.25, -0.5, float(index)]} for index in range(len(inputs))]
+                self._json(200, {"object": "list", "model": args.alias, "data": data, "usage": {"prompt_tokens": 3, "total_tokens": 3}})
+                return
+            if self.path == "/v1/completions":
+                text = f"Engine completion from {args.alias}."
+                if payload.get("stream"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    for index in range(0, len(text), 9):
+                        self.wfile.write(f"data: {json.dumps({'choices': [{'text': text[index:index + 9]}]})}\n\n".encode())
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    return
+                self._json(200, {"object": "text_completion", "model": args.alias, "choices": [{"text": text, "index": 0}], "usage": usage})
+                return
+            if payload.get("mucaro_test_error"):
+                self._json(400, {"error": {"code": 400, "message": "the engine did not like this request", "type": "invalid_request_error"}})
+                return
             user = payload["messages"][-1]["content"]
+            user = user if isinstance(user, str) else json.dumps(user)
             chunk_id = user.split('chunk_id="', 1)[1].split('"', 1)[0] if 'chunk_id="' in user else "none"
             text = f"Engine answer from {args.alias} (chunk_id={chunk_id})."
             if payload.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
+                if MODE in {"crash_mid_stream", "slow_stream"}:
+                    event = {"choices": [{"delta": {"content": text[:9]}}]}
+                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                    self.wfile.flush()
+                    if MODE == "crash_mid_stream":
+                        os._exit(3)
+                    try:
+                        while True:
+                            time.sleep(0.05)
+                            self.wfile.write(b": waiting\n\n")
+                            self.wfile.flush()
+                    except OSError:
+                        if RECORD is not None:
+                            (RECORD / "caller-gone").write_text("1", encoding="utf-8")
+                    return
                 for index in range(0, len(text), 9):
                     event = {"choices": [{"delta": {"content": text[index:index + 9]}}]}
                     self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
