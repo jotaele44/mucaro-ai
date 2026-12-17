@@ -1429,9 +1429,9 @@ Status: the store and the engine are implemented. `scripts/certify_model_engine.
 `llama-server` with a real model file on Linux x86-64 (CPU): it loads, answers, streams, refuses requests without
 its key, restarts after being killed and unloads. That model is a 260-thousand-parameter test model, so answer
 quality is not assessed. The macOS build places the pinned engine inside the app and fails if it is missing or does
-not start; on Apple Silicon that check has passed (build of commit `76103d6`). Not yet verified: the bundled engine
-answering a prompt on Apple Silicon (the macOS app check now requires it, with the same test model), Metal use, and
-any model of useful size.
+not start; on Apple Silicon that check has passed (build of commit `76103d6`). The bundled engine has also answered
+one prompt on Apple Silicon inside the packaged app, with the same test model (macOS app workflow, run 49893283963, commit `493e7aa`);
+the app check requires that on every build. Not yet verified: Metal use and any model of useful size.
 Models are downloaded with `mucaro pull` (below) or imported from a file you already have. Pull is tested
 against a stand-in for Hugging Face in the test suite, and was run by hand against Hugging Face once, with a 1 MB
 test model (interrupted, continued, verified, then answered by the engine). A download of several gigabytes has
@@ -1543,6 +1543,51 @@ command ends. The app and `mucaro serve` keep a model loaded between questions.
 
 If Mucaro is killed, its engine processes keep running. They are stopped the next time Mucaro starts, or by
 `mucaro engine stop`.
+
+### Model API for other applications
+
+Other programs on this computer (an editor, a script, an agent framework) can use the models in Mucaro's model
+store through an API in the OpenAI format. It is off unless you start it, listens on `127.0.0.1` only, and every
+request needs a key.
+
+```bash
+mucaro model-api keys create --name "my editor"     # prints the key once: mk-...
+mucaro serve --model-api                            # Mucaro on port 8000, the model API on port 11435
+curl http://127.0.0.1:11435/v1/chat/completions \
+  -H "Authorization: Bearer mk-..." -H "Content-Type: application/json" \
+  -d '{"model": "tiny", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+In a program that uses an OpenAI client library, set the base URL to `http://127.0.0.1:11435/v1` and the API key to
+the `mk-...` key. `--model-api-port` or `MUCARO_AI_MODEL_API_PORT` changes the port. `MUCARO_AI_MODEL_API=1` starts
+the model API without the flag, and is also read by the desktop app.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /health` | Answers without a key, so a program can check the listener is there |
+| `GET /v1/models`, `GET /v1/models/{name}` | Models in the model store |
+| `POST /v1/chat/completions` | Chat, plain or streamed (`"stream": true`); tools and `response_format` are passed to the engine as sent |
+| `POST /v1/completions` | Text completion, plain or streamed |
+| `POST /v1/embeddings` | Only for a model imported as an embedding model |
+
+What it does and does not do:
+
+- A request goes to the built-in engine with only the model name rewritten. Mucaro adds no prompt, no sources, no
+  memory and no tools, and nothing sent here is stored as a conversation.
+- Keys: `mucaro model-api keys list` shows names, ids and last use, never the key. `keys revoke <id>` stops a key at
+  the next request. Only a SHA-256 of each key is stored (`processed/model_api_keys.json`). The operator token does
+  not work here, and a model API key does not work on Mucaro's own API.
+- A web page on another site cannot call it, and no cross-origin access is granted. A browser application served
+  from another address (for example a chat interface on `localhost:3000` that calls the API from the browser) will
+  therefore be refused; one that calls from its own server works.
+- `mucaro model-api status` shows whether the listener answers, the address, and the number of active keys.
+- If the port is taken, Mucaro still starts and prints `ERROR_MODEL_API_PORT_UNAVAILABLE`. It cannot be combined
+  with `--reload`. It is not available in the Mac App Store edition.
+- Not built yet: Ollama-format endpoints (`/api/chat` and others), a Settings screen for the switch and the keys,
+  listening on other addresses.
+- Tested with the real pinned engine and the 260-thousand-parameter test model on Linux (chat and completion).
+  Tool calls, structured output and embeddings through it are tested against a scripted engine only; what a real
+  model does with them depends on the model. Not run on macOS.
 
 ## Live Model Mode
 

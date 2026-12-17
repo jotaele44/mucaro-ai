@@ -163,6 +163,17 @@ def build_offline_manifest(*, system_offline: bool = False, cfg: Settings = sett
             independence_actions=(KEEP_EXPLICIT_NETWORK_GATE,),
         )
     )
+    # Not a tool either: a separate loopback listener the operator starts, for other applications on this computer.
+    rows.append(
+        _row(
+            "models.api",
+            "Serve models in the model store to other applications on this computer (model API, off unless started)",
+            False,
+            None,
+            True,
+            system_offline,
+        )
+    )
     for tool in TOOL_REGISTRY.values():
         dependency_kind, dependency = _TOOL_LOCAL_DEPENDENCIES.get(tool.name, (None, None))
         present = _dependency_present(dependency_kind, dependency)

@@ -237,3 +237,111 @@ def register_engine_commands(subcommands: Any) -> None:
     fetcher.add_argument("--dest", default=None, help="Directory to install into. Defaults to Mucaro's runtime/bin.")
     fetcher.add_argument("--manifest", default=None, help="Pinned engine manifest. Defaults to packaging/engine/llama-cpp.json.")
     fetcher.add_argument("--archive", default=None, help="Use an already downloaded release archive instead of downloading.")
+
+
+# -- model API for other applications (SD-016) ---------------------------------------------------------------------
+
+
+def _emit_model_api(payload: dict[str, Any], output_format: str) -> None:
+    if output_format == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return
+    print(payload["status"])
+    if "key" in payload:
+        print(payload["key"])
+        print("This is the only time the key is shown. Store it now.")
+    for row in payload.get("keys", []) + ([payload["record"]] if "record" in payload else []):
+        state = "active" if row["active"] else f"revoked {row['revoked_at']}"
+        print(f"{row['id']}  {row['name']}  {','.join(row['scopes'])}  created {row['created_at']}  last used {row['last_used_at'] or 'never'}  {state}")
+    if payload["status"] == "MODEL_API_STATUS":
+        print(f"listening: {'yes' if payload['listening'] else 'no'}  address: {payload['base_url']}")
+        print(f"enabled by environment: {'yes' if payload['enabled_by_environment'] else 'no'}  active keys: {payload['active_keys']}")
+        print(f"engine: {payload['engine']['status']} {' '.join(payload['engine']['reasons'])}".rstrip())
+
+
+def _model_api_refused(status: str, detail: str, output_format: str) -> int:
+    if output_format == "json":
+        print(json.dumps({"status": status, "detail": detail}, indent=2, ensure_ascii=False), file=sys.stderr)
+    else:
+        print(f"{status} {detail}", file=sys.stderr)
+    return 2
+
+
+def run_model_api_keys_create(args: argparse.Namespace, cfg: Settings) -> int:
+    from . import model_api_keys
+
+    try:
+        result = model_api_keys.create_key(args.name, args.scope, cfg, actor="cli")
+    except model_api_keys.ModelApiKeyError as exc:
+        return _model_api_refused(exc.status, exc.detail, args.format)
+    _emit_model_api(result, args.format)
+    return 0
+
+
+def run_model_api_keys_list(args: argparse.Namespace, cfg: Settings) -> int:
+    from . import model_api_keys
+
+    try:
+        result = model_api_keys.list_keys(cfg)
+    except model_api_keys.ModelApiKeyError as exc:
+        return _model_api_refused(exc.status, exc.detail, args.format)
+    _emit_model_api(result, args.format)
+    return 0
+
+
+def run_model_api_keys_revoke(args: argparse.Namespace, cfg: Settings) -> int:
+    from . import model_api_keys
+
+    try:
+        result = model_api_keys.revoke_key(args.key_id, cfg, actor="cli")
+    except model_api_keys.ModelApiKeyError as exc:
+        return _model_api_refused(exc.status, exc.detail, args.format)
+    _emit_model_api(result, args.format)
+    return 0
+
+
+def run_model_api_status(args: argparse.Namespace, cfg: Settings) -> int:
+    from . import model_api, model_api_keys
+
+    try:
+        active = sum(1 for row in model_api_keys.list_keys(cfg)["keys"] if row["active"])
+    except model_api_keys.ModelApiKeyError as exc:
+        return _model_api_refused(exc.status, exc.detail, args.format)
+    port = args.port if args.port is not None else model_api.configured_port()
+    _emit_model_api(
+        {
+            "status": "MODEL_API_STATUS",
+            "listening": model_api.listener_answers(port),
+            "base_url": f"http://{model_api.LISTEN_HOST}:{port}/v1",
+            "port": port,
+            "enabled_by_environment": model_api.enabled_by_environment(),
+            "active_keys": active,
+            "engine": engine_status(cfg),
+        },
+        args.format,
+    )
+    return 0
+
+
+def register_model_api_commands(subcommands: Any) -> None:
+    from .model_api_keys import KEY_SCOPES
+
+    group = subcommands.add_parser("model-api", help="Keys and status of the model API that other applications can call.")
+    commands = group.add_subparsers(dest="model_api_command", required=True)
+
+    def add(parent: Any, name: str, help_text: str, handler: Any) -> argparse.ArgumentParser:
+        parser = parent.add_parser(name, help=help_text)
+        parser.add_argument("--format", choices=["json", "text"], default="json", help="Output format.")
+        parser.set_defaults(handler=handler)
+        return parser
+
+    status = add(commands, "status", "Show whether the model API is listening, and how many keys exist.", run_model_api_status)
+    status.add_argument("--port", type=int, default=None, help="Port to check. Defaults to the configured port.")
+    keys = commands.add_parser("keys", help="Create, list and revoke model API keys.")
+    key_commands = keys.add_subparsers(dest="model_api_keys_command", required=True)
+    create = add(key_commands, "create", "Create a key. It is shown once.", run_model_api_keys_create)
+    create.add_argument("--name", required=True, help="A name to recognise the key by, for example the application that will use it.")
+    create.add_argument("--scope", action="append", choices=KEY_SCOPES, help="Scope to grant. Repeat for more than one. Default: inference.")
+    add(key_commands, "list", "List keys. Secrets are never shown.", run_model_api_keys_list)
+    revoke = add(key_commands, "revoke", "Revoke a key. It stops working at once.", run_model_api_keys_revoke)
+    revoke.add_argument("key_id", help="The key's id, from 'keys list'.")

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import json
 import os
 import signal
@@ -24,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from backend.app import model_engine
+from backend.app import model_api, model_api_keys, model_engine
 from backend.app.config import Settings
 from backend.app.engine_source import (
     fetch_test_model,
@@ -102,6 +103,67 @@ def _wait_gone(pid: int, seconds: float = 10.0) -> bool:
     return False
 
 
+def _model_api_call(port: int, method: str, path: str, body: dict[str, Any] | None = None, key: str | None = None) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    if key is not None:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        connection.request(method, path, body=json.dumps(body).encode("utf-8") if body is not None else None, headers=headers)
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def _model_api_observations(cfg: Settings) -> dict[str, Any]:
+    """Call the model API listener the way another application would, against the engine that is already loaded."""
+    created = model_api_keys.create_key("engine-live-cert", cfg=cfg, actor="engine-live-cert")
+    key = created["key"]
+    listener = model_api.start_listener(cfg, port=0)
+    try:
+        port = listener.port
+        messages = [{"role": "user", "content": PROMPT}]
+        health, _ = _model_api_call(port, "GET", "/health")
+        without_key, _ = _model_api_call(port, "GET", "/v1/models")
+        wrong_key, _ = _model_api_call(port, "GET", "/v1/models", key="mk-000000000000-" + "A" * 43)
+        _, listing = _model_api_call(port, "GET", "/v1/models", key=key)
+        chat_status, chat = _model_api_call(port, "POST", "/v1/chat/completions", {"model": MODEL_REF, "messages": messages, "max_tokens": 48}, key)
+        stream_status, stream = _model_api_call(
+            port, "POST", "/v1/chat/completions", {"model": MODEL_REF, "messages": messages, "max_tokens": 48, "stream": True}, key
+        )
+        completion_status, completion = _model_api_call(port, "POST", "/v1/completions", {"model": MODEL_REF, "prompt": "Once upon a time", "max_tokens": 32}, key)
+        engine_pids = [row["pid"] for row in SCHEDULER.ps(cfg)["loaded"]]
+        model_api_keys.revoke_key(created["record"]["id"], cfg, actor="engine-live-cert")
+        after_revoke, _ = _model_api_call(port, "GET", "/v1/models", key=key)
+    finally:
+        listener.stop()
+    events = [line[6:] for line in stream.decode("utf-8", "replace").splitlines() if line.startswith("data: ")]
+    pieces = 0
+    for event in events:
+        if event == "[DONE]":
+            continue
+        for choice in json.loads(event).get("choices", []):
+            pieces += 1 if (choice.get("delta") or {}).get("content") else 0
+    chat_reply = json.loads(chat) if chat_status == 200 else {}
+    completion_reply = json.loads(completion) if completion_status == 200 else {}
+    return {
+        "health": health,
+        "without_key": without_key,
+        "wrong_key": wrong_key,
+        "models": [card["id"] for card in json.loads(listing).get("data", [])],
+        "chat_status": chat_status,
+        "chat_text": (chat_reply.get("choices") or [{}])[0].get("message", {}).get("content") or "",
+        "stream_status": stream_status,
+        "stream_pieces": pieces,
+        "stream_done": bool(events) and events[-1] == "[DONE]",
+        "completion_status": completion_status,
+        "completion_text": (completion_reply.get("choices") or [{}])[0].get("text") or "",
+        "after_revoke": after_revoke,
+        "engine_pids": engine_pids,
+    }
+
+
 def certify(work: Path, *, engine_archive: Path | None, model_file: Path | None) -> dict[str, Any]:
     manifest = load_engine_manifest()
     target = host_target()
@@ -156,6 +218,8 @@ def certify(work: Path, *, engine_archive: Path | None, model_file: Path | None)
     after_restart = SCHEDULER.ps(cfg)["loaded"]
     second_pid = after_restart[0]["pid"] if after_restart else None
 
+    api = _model_api_observations(cfg)
+
     unloaded = SCHEDULER.unload(MODEL_REF, cfg)
     second_gone = _wait_gone(second_pid) if second_pid else False
     port_free = not _accepts("127.0.0.1", port)
@@ -176,6 +240,13 @@ def certify(work: Path, *, engine_archive: Path | None, model_file: Path | None)
         "request_with_key_accepted": with_key == 200,
         "key_file_private": key_file_mode == "0o600",
         "killed_engine_restarted_and_answered": killed_gone and bool(recovered["answer"].strip()) and second_pid not in (None, first_pid),
+        "model_api_refuses_without_its_key": api["without_key"] == 401 and api["wrong_key"] == 401 and api["health"] == 200,
+        "model_api_lists_the_model": api["models"] == [f"{MODEL_REF}:latest"],
+        "model_api_plain_chat_answered": api["chat_status"] == 200 and bool(api["chat_text"].strip()),
+        "model_api_streamed_chat_in_pieces": api["stream_status"] == 200 and api["stream_pieces"] > 1 and api["stream_done"] is True,
+        "model_api_completion_answered": api["completion_status"] == 200 and bool(api["completion_text"].strip()),
+        "model_api_revoked_key_refused": api["after_revoke"] == 401,
+        "model_api_reused_the_loaded_engine": api["engine_pids"] == [second_pid],
         "unload_stops_engine_and_frees_port": unloaded["status"] == "ENGINE_MODEL_UNLOADED" and second_gone and port_free,
         "unload_removes_key_file_and_registry_row": not key_file.exists() and left_registered == [],
     }
@@ -202,14 +273,16 @@ def certify(work: Path, *, engine_archive: Path | None, model_file: Path | None)
             "non_loopback_address_checked": other is not None,
             "reachable_on_non_loopback_address": reachable_elsewhere,
             "engine_restarted": second_pid not in (None, first_pid),
+            "model_api": {key: api[key] for key in ("health", "without_key", "wrong_key", "chat_status", "stream_status", "stream_pieces", "completion_status", "after_revoke")},
         },
         "invariants": invariants,
         "limitations": [
             "The test model has 260 thousand parameters; answer quality and citation behaviour are not assessed.",
             "Answers are requested without sources because the test model cannot follow citation instructions.",
             "CPU only, Linux x86-64 only. Metal on Apple Silicon, the packaged macOS app and Windows are not exercised.",
+            "The model API is exercised for chat (plain and streamed) and text completion only; tool calls, structured output and embeddings through it are covered by the scripted-engine tests.",
             "Tool calls, embeddings, vision input, memory-fit refusal with a large model and keep-alive expiry are not exercised here; the scripted-engine tests cover their control flow.",
-            "SD-014 stays open until the bundled engine is verified inside the packaged macOS app.",
+            "The packaged macOS app is checked separately (scripts/verify_macos_app.py); the model API has not been run there.",
         ],
     }
 

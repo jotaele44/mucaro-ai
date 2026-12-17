@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.metadata
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -21,7 +23,7 @@ from .answer_trace_eval import (
 )
 from .config import Settings, settings
 from .db import list_payloads
-from .engine_cli import register_engine_commands, register_pull_alias
+from .engine_cli import register_engine_commands, register_model_api_commands, register_pull_alias
 from .execution_gate import analyze_task
 from .gis_eval import (
     DEFAULT_GIS_EVAL_FIXTURE,
@@ -227,6 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     register_engine_commands(subcommands)
     register_pull_alias(subcommands)
+    register_model_api_commands(subcommands)
 
     audit = subcommands.add_parser("audit", help="Audit product completion against the target objective.")
     audit_subcommands = audit.add_subparsers(dest="audit_command", required=True)
@@ -1623,6 +1626,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1", help="Host interface to bind.")
     serve.add_argument("--port", type=parse_port, default=8000, help="Port to bind.")
     serve.add_argument("--reload", action="store_true", help="Restart when source files change.")
+    serve.add_argument(
+        "--model-api",
+        action="store_true",
+        help="Also start the model API for other applications on 127.0.0.1 (off by default; needs a model API key).",
+    )
+    serve.add_argument("--model-api-port", type=parse_port, default=None, help="Port for the model API. Default 11435.")
     serve.set_defaults(handler=run_serve)
 
     return parser
@@ -3669,11 +3678,40 @@ def run_serve(args: argparse.Namespace, cfg: Settings) -> int:
     except SecurityProfileError as exc:
         emit_error(exc.status, exc.detail)
         return 2
+    listener = None
+    if args.model_api or args.model_api_port is not None or _model_api_enabled_by_environment():
+        from . import model_api
+
+        if args.reload:
+            # With --reload the service runs in a child process, and loaded models belong to that process.
+            emit_error("ERROR_MODEL_API_NOT_WITH_RELOAD", "The model API cannot be started together with --reload.")
+            return 2
+        try:
+            listener = model_api.start_listener(cfg, port=args.model_api_port)
+        except model_api.ModelApiListenerError as exc:
+            # The Mucaro service itself still starts.
+            emit_error(exc.status, exc.detail)
+        else:
+            print(f"MODEL_API_LISTENING {listener.url}", file=sys.stderr, flush=True)
+    # uvicorn shuts down on SIGTERM and then delivers the signal again. Without a handler of our own that second
+    # delivery ends the process at once, before the engines below are stopped.
+    with contextlib.suppress(ValueError):  # not the main thread
+        signal.signal(signal.SIGTERM, _exit_on_terminate)
     try:
         uvicorn.run("backend.app.main:app", host=args.host, port=args.port, reload=args.reload)
     finally:
+        if listener is not None:
+            listener.stop()
         shutdown_engines()
     return 0
+
+
+def _exit_on_terminate(_signum: int, _frame: object) -> None:
+    raise SystemExit(143)
+
+
+def _model_api_enabled_by_environment() -> bool:
+    return (os.getenv("MUCARO_AI_MODEL_API") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def main(argv: Sequence[str] | None = None, cfg: Settings = settings) -> int:
