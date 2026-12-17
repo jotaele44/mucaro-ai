@@ -33,6 +33,7 @@ from .distribution_policy import MAC_APP_STORE_DISTRIBUTION_CHANNEL
 from .http_guards import SecurityHeadersMiddleware
 from .model_engine import ENGINE_HOST, EngineError
 from .model_store import ModelStoreError
+from .permission_engine import PermissionEngineError, PermissionRequest, require as require_permission
 
 ENABLE_ENV = "MUCARO_AI_MODEL_API"
 PORT_ENV = "MUCARO_AI_MODEL_API_PORT"
@@ -243,6 +244,13 @@ def _open_upstream(ref: str, path: str, body: bytes, cfg: Settings) -> tuple[int
     stream is returned open. If the engine process has died, it is started again once and the request repeated;
     that can only happen here, before any byte has gone to the caller.
     """
+    try:
+        require_permission(
+            PermissionRequest(capability="model.invoke", subject="model_api.forward", target="builtin_engine", origin="agent"),
+            cfg=cfg,
+        )
+    except PermissionEngineError as exc:
+        raise ModelApiError(403, exc.status, exc.detail, kind="permission_error") from exc
     timeout = upstream_timeout_seconds()
     for attempt in (1, 2):
         lease = model_scheduler.lease(ref, cfg)

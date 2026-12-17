@@ -332,6 +332,23 @@ def test_bad_requests_are_refused_before_any_engine_starts(listener: model_api.M
     assert starts(record) == []
 
 
+def test_inference_policy_denial_precedes_any_engine_lease(listener: model_api.ModelApiListener, key: str, record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    require = model_api.require_permission
+
+    def deny(request, *, cfg):
+        assert (request.capability, request.target, request.origin) == ("model.invoke", "builtin_engine", "agent")
+        return require(request, cfg=cfg, distribution_channel="unsupported-test-channel")
+
+    def no_lease(*_args, **_kwargs):
+        pytest.fail("engine lease reached after permission denial")
+
+    monkeypatch.setattr(model_api, "require_permission", deny)
+    monkeypatch.setattr(model_api.model_scheduler, "lease", no_lease)
+    status, _, raw = call(listener, "POST", "/v1/chat/completions", CHAT, key=key)
+    assert (status, json.loads(raw)["error"]["mucaro_status"]) == (403, "ERROR_PERMISSION_DENIED")
+    assert starts(record) == []
+
+
 def test_an_error_from_the_engine_is_relayed_as_it_is(listener: model_api.ModelApiListener, key: str) -> None:
     status, _, body = call(listener, "POST", "/v1/chat/completions", {**CHAT, "mucaro_test_error": True}, key=key)
     assert status == 400
