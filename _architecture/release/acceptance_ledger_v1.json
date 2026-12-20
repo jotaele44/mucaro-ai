@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-acceptance-ledger/1.0",
-  "updated_utc": "2026-12-13T16:52:54Z",
+  "updated_utc": "2026-12-20T23:47:06Z",
   "rows": [
     {
       "requirement_id": "GOAL-001",
@@ -31,21 +31,24 @@
       "requirement_id": "GOAL-002",
       "requirement_text": "Primary interaction model",
       "scope_state": "IN_SCOPE",
-      "implementation_state": "PARTIAL",
+      "implementation_state": "IMPLEMENTED",
       "implementation_refs": [
         "frontend/src/App.jsx"
       ],
       "dependencies": [],
-      "positive_gate": null,
-      "negative_gate": null,
+      "positive_gate": "https://github.com/jotaele44/mucaro-ai/actions/runs/50692544847",
+      "negative_gate": "backend/tests/test_work_runs.py::test_plan_mode_executes_nothing",
       "benchmark": null,
       "evidence_refs": [
-        "_architecture/release/evidence/rendered_qa_a8515be3ce56.json"
+        "https://github.com/jotaele44/mucaro-ai/actions/runs/50692544847",
+        "qa/rendered/rendered_qa.mjs",
+        "backend/tests/test_work_runs.py::test_plan_mode_executes_nothing",
+        "backend/tests/test_contracts.py::test_export_refuses_a_trace_with_a_fabricated_citation"
       ],
-      "state": "PROVISIONAL",
+      "state": "PASS",
       "blocker_id": null,
       "dag_node": "N17",
-      "notes": "Ask/plan/execute/stream/inspect/refine flows render; export and GIS/OCR workspaces still open."
+      "notes": "PASS on PR #419 head cef30940 (tree identical to main 2fe24248). Rendered QA run 50692544847 (chromium 305/305, webkit 304/304) checks that, in one conversation at desktop and iPhone widths, all eight steps passed: cited answer, evidence sheet, permission sheet with exact tool and arguments, executed tool call, plan mode executing nothing, stop then the queued run, edit with provenance marker, and Save as Markdown. Negative gates: plan mode executes nothing; export refuses a fabricated citation. The earlier residue (export, GIS/OCR workspaces) is closed: export is the Save sheet, and GIS/OCR closed with TGT-003 (#386)."
     },
     {
       "requirement_id": "GOAL-003",
@@ -916,12 +919,13 @@
       "negative_gate": null,
       "benchmark": null,
       "evidence_refs": [
-        "_architecture/release/evidence/rendered_qa_a8515be3ce56.json"
+        "_architecture/release/evidence/rendered_qa_a8515be3ce56.json",
+        "frontend/tests/uiUniqueness.test.mjs"
       ],
       "state": "PROVISIONAL",
       "blocker_id": null,
       "dag_node": "N17",
-      "notes": "Planning lives only in the Plan mode (PlanningGate removed); one settings home. No mechanical uniqueness check."
+      "notes": "PROVISIONAL. Mechanical check added (frontend/tests/uiUniqueness.test.mjs, PR #419): one settings page and one navigation entry, one run-mode vocabulary (frontend/src/modes.js) with no PlanningGate, and one home for each per-message action; each check falsified. OPEN: the Workbench workspace compiles execution plans outside a conversation's Plan mode, which contradicts \"planning lives only in Plan mode\". Owner decision: fold it into Plan mode, or classify it as a separate release-engineering tool."
     },
     {
       "requirement_id": "INV-023",
@@ -1872,12 +1876,13 @@
       "benchmark": null,
       "evidence_refs": [
         "_architecture/release/evidence/rendered_qa_a8515be3ce56.json",
-        "docs/release/UI_ACCESSIBILITY.md"
+        "docs/release/UI_ACCESSIBILITY.md",
+        "docs/release/N17_DEVICE_CHECKS.md"
       ],
       "state": "PROVISIONAL",
       "blocker_id": null,
       "dag_node": "N17",
-      "notes": "Declared behaviours verified in Chromium with zero axe violations; VoiceOver/WKWebView on macOS pending (M7)."
+      "notes": "Declared behaviours verified in Chromium with zero axe violations; VoiceOver/WKWebView on macOS pending (M7). Device steps: docs/release/N17_DEVICE_CHECKS.md (TGT-036)."
     },
     {
       "requirement_id": "TGT-037",
@@ -2513,12 +2518,13 @@
       "negative_gate": null,
       "benchmark": null,
       "evidence_refs": [
-        "_architecture/release/evidence/rendered_qa_a8515be3ce56.json"
+        "_architecture/release/evidence/rendered_qa_a8515be3ce56.json",
+        "docs/release/N17_DEVICE_CHECKS.md"
       ],
       "state": "PROVISIONAL",
       "blocker_id": null,
       "dag_node": "N17",
-      "notes": "Rendered at 390x844 (Chromium iPhone profile): header, off-canvas nav, safe-area insets, scroll anchoring, no overflow. OPEN: software-keyboard avoidance on real iOS/WKWebView."
+      "notes": "Rendered at 390x844 (Chromium iPhone profile): header, off-canvas nav, safe-area insets, scroll anchoring, no overflow. OPEN: software-keyboard avoidance on real iOS/WKWebView. Device steps: docs/release/N17_DEVICE_CHECKS.md (MOB-F01)."
     },
     {
       "requirement_id": "MOB-F02",
@@ -2904,16 +2910,18 @@
         "frontend/src/components/MessageActions.jsx"
       ],
       "dependencies": [],
-      "positive_gate": null,
-      "negative_gate": null,
+      "positive_gate": "https://github.com/jotaele44/mucaro-ai/actions/runs/50692544847",
+      "negative_gate": "qa/rendered/rendered_qa.mjs",
       "benchmark": null,
       "evidence_refs": [
-        "_architecture/release/evidence/rendered_qa_a8515be3ce56.json"
+        "https://github.com/jotaele44/mucaro-ai/actions/runs/50692544847",
+        "qa/rendered/rendered_qa.mjs",
+        "frontend/src/components/MessageActions.jsx"
       ],
-      "state": "PROVISIONAL",
+      "state": "PASS",
       "blocker_id": null,
       "dag_node": "N17",
-      "notes": "Copy and Read aloud controls with accessible start/stop render; activation (clipboard permission, speech synthesis) is not exercised headlessly."
+      "notes": "PASS on PR #419 head cef30940 (tree identical to main 2fe24248), rendered QA run 50692544847, chromium and webkit. Read aloud hands the answer's text to speechSynthesis.speak once, the control becomes Stop (aria-pressed), it resets when speech ends, and Stop calls cancel. In Chromium, Copy's clipboard contents are read back and equal the answer text. Scope: a spy stands in for the speech engine, so this proves the platform calls and their content, not audible output. WebKit has no clipboard-read grant, so it is covered by the selection-copy checks (M25) instead; the read-back is recorded as skipped there."
     },
     {
       "requirement_id": "SD-001",
@@ -3130,12 +3138,13 @@
         "backend/tests/test_phone_access.py::test_native_phone_launch_keeps_the_token_out_of_the_log_and_offers_the_link_in_a_dialog",
         "qa/rendered/rendered_qa.mjs",
         "docs/PHONE_ACCESS.md",
-        "_architecture/release/evidence/actions_runner_admission_resolved_20261013.json"
+        "_architecture/release/evidence/actions_runner_admission_resolved_20261013.json",
+        "docs/release/N17_DEVICE_CHECKS.md"
       ],
       "state": "PROVISIONAL",
       "blocker_id": null,
       "dag_node": "N17",
-      "notes": "PROVISIONAL, not PASS. The automated gates simulate a remote peer in-process (TestClient client=(ip, port)) and drive an emulated iPhone in Chromium against a real backend reached through a non-loopback address of the test machine. GitHub-hosted runner admission is resolved and hosted WebKit can execute; that does not substitute for physical-device evidence. No physical iPhone or real network session has been observed. OPEN: signing in on a real iPhone, the on-screen keyboard and password field, resume after the phone locks, the macOS firewall prompt, a network that isolates clients, and an on-device Safari/WebKit session. Not part of this requirement: an installable web app, a native client (SD-010) and serving from the packaged app, which stays loopback-only."
+      "notes": "PROVISIONAL, not PASS. The automated gates simulate a remote peer in-process (TestClient client=(ip, port)) and drive an emulated iPhone in Chromium against a real backend reached through a non-loopback address of the test machine. GitHub-hosted runner admission is resolved and hosted WebKit can execute; that does not substitute for physical-device evidence. No physical iPhone or real network session has been observed. OPEN: signing in on a real iPhone, the on-screen keyboard and password field, resume after the phone locks, the macOS firewall prompt, a network that isolates clients, and an on-device Safari/WebKit session. Not part of this requirement: an installable web app, a native client (SD-010) and serving from the packaged app, which stays loopback-only. Device steps: docs/release/N17_DEVICE_CHECKS.md (SD-012)."
     },
     {
       "requirement_id": "SD-014",
