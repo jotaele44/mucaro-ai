@@ -4,4 +4,4 @@ main.create_app registers them in AREAS order, which is the order the routes wer
 matching is unchanged."""
 from __future__ import annotations
 
-AREAS = ('system', 'execution_entry', 'planning', 'library', 'conversations', 'models', 'connectors', 'work_runs', 'memory_tools', 'workspaces')
+AREAS = ('system', 'execution_entry', 'planning', 'library', 'conversations', 'models', 'model_api_admin', 'connectors', 'work_runs', 'memory_tools', 'workspaces')

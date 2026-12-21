@@ -606,5 +606,61 @@ def listener_answers(port: int | None = None) -> bool:
         connection.close()
 
 
+class ModelApiControl:
+    """The one model API listener of this process, so the running service can start and stop it.
+
+    Stopping the listener leaves loaded models alone; they belong to the scheduler.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._listener: ModelApiListener | None = None
+        self._data_dir: Any = None
+        self._last_error: tuple[str, str] | None = None
+
+    def start(self, cfg: Settings = settings, *, port: int | None = None) -> ModelApiListener:
+        """Start the listener, or return the running one if it is already on the wanted port."""
+        with self._lock:
+            wanted = configured_port() if port is None else port
+            current = self._listener
+            same_place = self._data_dir == cfg.processed_dir
+            if current is not None and current.thread.is_alive() and same_place and wanted in (0, current.port):
+                return current
+            if current is not None:
+                current.stop()
+                self._listener = None
+            try:
+                self._listener = start_listener(cfg, port=wanted)
+            except ModelApiListenerError as exc:
+                self._last_error = (exc.status, exc.detail)
+                raise
+            self._last_error = None
+            self._data_dir = cfg.processed_dir
+            return self._listener
+
+    def stop(self) -> bool:
+        with self._lock:
+            current, self._listener = self._listener, None
+            self._last_error = None
+        if current is None:
+            return False
+        current.stop()
+        return True
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            current = self._listener
+            listening = current is not None and current.thread.is_alive()
+            error = self._last_error
+        return {
+            "listening": listening,
+            "host": LISTEN_HOST,
+            "port": current.port if listening and current is not None else None,
+            "error": {"status": error[0], "detail": error[1]} if error and not listening else None,
+        }
+
+
+CONTROL = ModelApiControl()
+
 # Imported last: the Ollama-format endpoints are built from the pieces above.
 from . import model_api_ollama

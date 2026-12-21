@@ -1601,8 +1601,11 @@ What it does and does not do:
 - `mucaro model-api status` shows whether the listener answers, the address, and the number of active keys.
 - If the port is taken, Mucaro still starts and prints `ERROR_MODEL_API_PORT_UNAVAILABLE`. It cannot be combined
   with `--reload`. It is not available in the Mac App Store edition.
-- Not built yet: a Settings screen for the switch and the keys, downloading a model through the API, listening on
-  other addresses.
+- In the app: Settings, "Other applications on this computer", has the same switch, the port, the two addresses
+  and the keys (make, copy once, revoke). The switch is saved and applied the next time `mucaro serve` or the
+  desktop app starts; `--model-api` and `MUCARO_AI_MODEL_API=1` turn it on whatever is saved. Switching it off
+  stops the listener and leaves loaded models loaded.
+- Not built yet: downloading a model through the API, listening on other addresses.
 - Tested with the real pinned engine and the 260-thousand-parameter test model on Linux (chat and completion in
   both formats, and once with the official `openai` and `ollama` Python clients). Tool calls, structured output
   and embeddings through it are tested against a scripted engine only; what a real model does with them depends

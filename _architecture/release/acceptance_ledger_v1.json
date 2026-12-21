@@ -3202,6 +3202,10 @@
         "backend/app/model_api.py",
         "backend/app/model_api_ollama.py",
         "backend/app/model_api_keys.py",
+        "backend/app/model_api_settings.py",
+        "backend/app/routes/model_api_admin.py",
+        "frontend/src/components/ModelApiPanel.jsx",
+        "frontend/src/modelApi.js",
         "backend/app/http_guards.py",
         "backend/app/engine_cli.py",
         "backend/app/cli.py",
@@ -3209,6 +3213,9 @@
         "scripts/certify_model_engine.py",
         "backend/tests/test_model_api.py",
         "backend/tests/test_model_api_ollama.py",
+        "backend/tests/test_model_api_admin.py",
+        "frontend/tests/modelApi.test.mjs",
+        "qa/rendered/rendered_qa.mjs",
         "backend/tests/fake_llama_server.py"
       ],
       "dependencies": [],
@@ -3219,7 +3226,7 @@
       "state": "OPEN",
       "blocker_id": null,
       "dag_node": "N27",
-      "notes": "OPEN: first and second part built. A separate loopback listener (off by default, `mucaro serve --model-api` or MUCARO_AI_MODEL_API=1, port 11435) serves GET /v1/models and POST /v1/chat/completions, /v1/completions and /v1/embeddings in the OpenAI format, forwarding to the built-in engine with only the model name rewritten. Its own keys (`mucaro model-api keys`, stored as SHA-256, scopes inference and manage) are required on everything but /health; the operator token is refused there and its keys are refused by Mucaro. backend/tests/test_model_api.py holds the negative test: an explicit route list and an explicit list of the 19 modules the model API loads, none of which holds sources, memory, tools, conversations or the database. scripts/certify_model_engine.py calls it with the real pinned engine on Linux x86-64. Second part (backend/app/model_api_ollama.py, backend/tests/test_model_api_ollama.py): the same listener answers Ollama's format: GET /api/version, /api/tags, /api/ps and POST /api/show, /api/chat, /api/generate, /api/embed, rewritten to and from the engine's format, with replies as one JSON object or as lines of JSON; POST /api/copy and DELETE /api/delete change the model store and need a key with the manage scope, which no other route accepts. /api/pull, /api/create and /api/push answer 501, and the model API still loads no download code. The certification script calls /api/tags, /api/ps, /api/chat (plain and streamed) and /api/generate with the real pinned engine, and the official ollama Python client was run against it once by hand on Linux. Not done: a Settings screen for the switch and the keys, download or model creation through the API, images, any run on macOS or with a model of useful size. No gate or evidence is claimed and the state stays OPEN."
+      "notes": "OPEN: three parts built. A separate loopback listener (off by default, `mucaro serve --model-api` or MUCARO_AI_MODEL_API=1, port 11435) serves GET /v1/models and POST /v1/chat/completions, /v1/completions and /v1/embeddings in the OpenAI format, forwarding to the built-in engine with only the model name rewritten. Its own keys (`mucaro model-api keys`, stored as SHA-256, scopes inference and manage) are required on everything but /health; the operator token is refused there and its keys are refused by Mucaro. backend/tests/test_model_api.py holds the negative test: an explicit route list and an explicit list of the 19 modules the model API loads, none of which holds sources, memory, tools, conversations or the database. scripts/certify_model_engine.py calls it with the real pinned engine on Linux x86-64. Second part (backend/app/model_api_ollama.py, backend/tests/test_model_api_ollama.py): the same listener answers Ollama's format: GET /api/version, /api/tags, /api/ps and POST /api/show, /api/chat, /api/generate, /api/embed, rewritten to and from the engine's format, with replies as one JSON object or as lines of JSON; POST /api/copy and DELETE /api/delete change the model store and need a key with the manage scope, which no other route accepts. /api/pull, /api/create and /api/push answer 501, and the model API still loads no download code. The certification script calls /api/tags, /api/ps, /api/chat (plain and streamed) and /api/generate with the real pinned engine, and the official ollama Python client was run against it once by hand on Linux. Third part: Settings has a panel for it (frontend/src/components/ModelApiPanel.jsx): an on/off switch, the port, the two addresses to give another program, and the keys (make, shown once, revoke). It uses four routes on Mucaro's own API behind the operator token (backend/app/routes/model_api_admin.py: GET and PUT /model-api, POST /model-api/keys, DELETE /model-api/keys/{id}), which a model API key does not open and which are not agent tools. The switch is saved (processed/model_api_settings.json) and read when `mucaro serve` or the desktop app starts; a flag or MUCARO_AI_MODEL_API still turns it on. backend/tests/test_model_api_admin.py and the rendered QA cover it. Not done: download or model creation through the API, images, any run on macOS (including this panel inside the packaged window) or with a model of useful size. No gate or evidence is claimed and the state stays OPEN."
     },
     {
       "requirement_id": "SD-017",
