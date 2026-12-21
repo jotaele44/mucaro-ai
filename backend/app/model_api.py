@@ -1,5 +1,7 @@
 """Model API for other applications (SD-016): OpenAI-compatible endpoints on their own loopback listener.
 
+The Ollama-format endpoints on the same listener are in ``model_api_ollama.py`` and use the pieces defined here.
+
 This is a second, separate web application. It is off unless the operator starts it (``mucaro serve --model-api`` or
 ``MUCARO_AI_MODEL_API=1``), listens on loopback only, and needs one of its own keys on every request except
 ``/health``. It forwards a request to the built-in engine for a model in the model store and relays the reply. It
@@ -55,8 +57,24 @@ ROUTES = frozenset(
         ("POST", "/v1/chat/completions"),
         ("POST", "/v1/completions"),
         ("POST", "/v1/embeddings"),
+        # Ollama's own format (model_api_ollama.py).
+        ("GET", "/api/version"),
+        ("GET", "/api/tags"),
+        ("GET", "/api/ps"),
+        ("POST", "/api/show"),
+        ("POST", "/api/chat"),
+        ("POST", "/api/generate"),
+        ("POST", "/api/embed"),
+        ("POST", "/api/copy"),
+        ("DELETE", "/api/delete"),
+        ("POST", "/api/pull"),
+        ("POST", "/api/create"),
+        ("POST", "/api/push"),
     }
 )
+# Routes that change the model store. They need a key with the 'manage' scope; every other route needs 'inference'.
+MANAGE_ROUTES = frozenset({("POST", "/api/copy"), ("DELETE", "/api/delete")})
+OLLAMA_PREFIX = "/api/"
 
 
 class ModelApiError(Exception):
@@ -75,9 +93,16 @@ def _error_body(status: str, detail: str, kind: str, code: str | None = None) ->
     return {"error": {"message": detail, "type": kind, "param": None, "code": code or status, "mucaro_status": status}}
 
 
-def _error_response(exc: ModelApiError) -> JSONResponse:
+def _error_body_for(path: str, status: str, detail: str, kind: str, code: str | None = None) -> dict[str, Any]:
+    """The refusal in the shape the caller's format uses: Ollama's ``{"error": "..."}`` under /api/, OpenAI's elsewhere."""
+    if path.startswith(OLLAMA_PREFIX):
+        return {"error": detail, "mucaro_status": status}
+    return _error_body(status, detail, kind, code)
+
+
+def _error_response(exc: ModelApiError, path: str = "") -> JSONResponse:
     headers = {"WWW-Authenticate": "Bearer"} if exc.http_status == 401 else None
-    return JSONResponse(_error_body(exc.status, exc.detail, exc.kind, exc.code), status_code=exc.http_status, headers=headers)
+    return JSONResponse(_error_body_for(path, exc.status, exc.detail, exc.kind, exc.code), status_code=exc.http_status, headers=headers)
 
 
 def enabled_by_environment() -> bool:
@@ -120,8 +145,8 @@ class ModelApiGateMiddleware:
         self.cfg = cfg
 
     @staticmethod
-    async def _refuse(send: Any, exc: ModelApiError) -> None:
-        body = json.dumps(_error_body(exc.status, exc.detail, exc.kind, exc.code)).encode("utf-8")
+    async def _refuse(send: Any, exc: ModelApiError, path: str = "") -> None:
+        body = json.dumps(_error_body_for(path, exc.status, exc.detail, exc.kind, exc.code)).encode("utf-8")
         headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode("ascii"))]
         if exc.http_status == 401:
             headers.append((b"www-authenticate", b"Bearer"))
@@ -154,6 +179,8 @@ class ModelApiGateMiddleware:
         if refusal is None and not (scope.get("path") in PUBLIC_PATHS and str(scope.get("method", "")).upper() == "GET"):
             authorization = _header(scope, b"authorization")
             scheme, _, presented = authorization.partition(" ")
+            route = (str(scope.get("method", "")).upper(), str(scope.get("path", "")))
+            needed = model_api_keys.SCOPE_MANAGE if route in MANAGE_ROUTES else model_api_keys.SCOPE_INFERENCE
             record = None
             if scheme.lower() == "bearer" and presented.strip():
                 record = await asyncio.to_thread(model_api_keys.verify_key, presented.strip(), self.cfg)
@@ -165,14 +192,12 @@ class ModelApiGateMiddleware:
                     kind="authentication_error",
                     code="invalid_api_key",
                 )
-            elif model_api_keys.SCOPE_INFERENCE not in record["scopes"]:
-                refusal = ModelApiError(
-                    403, "ERROR_MODEL_API_KEY_SCOPE", "This key does not have the 'inference' scope.", kind="permission_error"
-                )
+            elif needed not in record["scopes"]:
+                refusal = ModelApiError(403, "ERROR_MODEL_API_KEY_SCOPE", f"This key does not have the '{needed}' scope.", kind="permission_error")
             else:
                 scope.setdefault("state", {})["model_api_key_id"] = record["id"]
         if refusal is not None:
-            await self._refuse(send, refusal)
+            await self._refuse(send, refusal, str(scope.get("path", "")))
             return
         await self.app(scope, receive, send)  # type: ignore[operator]
 
@@ -237,13 +262,8 @@ def _engine_refusal(exc: EngineError) -> ModelApiError:
     return ModelApiError(503, exc.status, exc.detail, kind="server_error")
 
 
-def _open_upstream(ref: str, path: str, body: bytes, cfg: Settings) -> tuple[int, str, bytes] | _Upstream:
-    """Send one request to the model's engine.
-
-    A reply that is not an event stream is read in full and returned as ``(status, content type, body)``. An event
-    stream is returned open. If the engine process has died, it is started again once and the request repeated;
-    that can only happen here, before any byte has gone to the caller.
-    """
+def _require_model_permission(cfg: Settings) -> None:
+    """The model permission gate. It comes before any engine is started or leased."""
     try:
         require_permission(
             PermissionRequest(capability="model.invoke", subject="model_api.forward", target="builtin_engine", origin="agent"),
@@ -251,6 +271,16 @@ def _open_upstream(ref: str, path: str, body: bytes, cfg: Settings) -> tuple[int
         )
     except PermissionEngineError as exc:
         raise ModelApiError(403, exc.status, exc.detail, kind="permission_error") from exc
+
+
+def _open_upstream(ref: str, path: str, body: bytes, cfg: Settings) -> tuple[int, str, bytes] | _Upstream:
+    """Send one request to the model's engine.
+
+    A reply that is not an event stream is read in full and returned as ``(status, content type, body)``. An event
+    stream is returned open. If the engine process has died, it is started again once and the request repeated;
+    that can only happen here, before any byte has gone to the caller.
+    """
+    _require_model_permission(cfg)
     timeout = upstream_timeout_seconds()
     for attempt in (1, 2):
         lease = model_scheduler.lease(ref, cfg)
@@ -312,12 +342,16 @@ def _open_upstream(ref: str, path: str, body: bytes, cfg: Settings) -> tuple[int
 class _StreamRelay(Response):
     """Relays an event stream from the engine and gives the model back as soon as either side stops."""
 
-    def __init__(self, upstream: _Upstream) -> None:
+    def __init__(self, upstream: _Upstream, translator: Any = None) -> None:
+        """``translator`` (``content_type``, ``feed``, ``finish``, ``failure``) rewrites the stream into another format."""
         super().__init__(content=None, status_code=upstream.status)
         self.upstream = upstream
+        self.translator = translator
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         upstream = self.upstream
+        translator = self.translator
+        content_type = translator.content_type if translator is not None else upstream.content_type
 
         async def watch_caller() -> None:
             while True:
@@ -333,7 +367,7 @@ class _StreamRelay(Response):
                     "type": "http.response.start",
                     "status": upstream.status,
                     "headers": [
-                        (b"content-type", upstream.content_type.encode("latin-1")),
+                        (b"content-type", content_type.encode("latin-1")),
                         (b"cache-control", b"no-cache"),
                         (b"x-accel-buffering", b"no"),
                     ],
@@ -343,11 +377,22 @@ class _StreamRelay(Response):
                 chunk = await asyncio.to_thread(upstream.read_chunk)
                 if not chunk:
                     break
-                await send({"type": "http.response.body", "body": chunk, "more_body": True})
+                if translator is not None:
+                    chunk = translator.feed(chunk)
+                if chunk:
+                    await send({"type": "http.response.body", "body": chunk, "more_body": True})
             if upstream.failed:
                 # The engine went away in the middle of the answer. The caller is told; nothing is retried.
-                notice = _error_body("ERROR_ENGINE_CRASHED", "The model engine stopped before the answer was complete.", "server_error")
-                await send({"type": "http.response.body", "body": f"data: {json.dumps(notice)}\n\n".encode(), "more_body": True})
+                detail = "The model engine stopped before the answer was complete."
+                if translator is not None:
+                    ending = translator.failure("ERROR_ENGINE_CRASHED", detail)
+                else:
+                    ending = f"data: {json.dumps(_error_body('ERROR_ENGINE_CRASHED', detail, 'server_error'))}\n\n".encode()
+                await send({"type": "http.response.body", "body": ending, "more_body": True})
+            elif translator is not None and not upstream.aborted:
+                ending = translator.finish()
+                if ending:
+                    await send({"type": "http.response.body", "body": ending, "more_body": True})
             await send({"type": "http.response.body", "body": b"", "more_body": False})
         finally:
             watcher.cancel()
@@ -387,7 +432,7 @@ def _resolve(payload: dict[str, Any], need: str, cfg: Settings) -> str:
     capabilities = list(manifest.get("capabilities") or [])
     embedding_only = capabilities == ["embedding.generate"]
     if need == "embedding.generate" and not embedding_only:
-        raise ModelApiError(400, "ERROR_MODEL_API_NOT_AN_EMBEDDING_MODEL", f"'{manifest['ref']}' is not an embedding model, so it cannot serve /v1/embeddings.")
+        raise ModelApiError(400, "ERROR_MODEL_API_NOT_AN_EMBEDDING_MODEL", f"'{manifest['ref']}' is not an embedding model, so it cannot produce embeddings.")
     if need == "text.generate" and (embedding_only or "text.generate" not in capabilities):
         raise ModelApiError(400, "ERROR_MODEL_API_NOT_A_TEXT_MODEL", f"'{manifest['ref']}' cannot generate text.")
     return str(manifest["ref"])
@@ -418,13 +463,14 @@ def create_model_api(cfg: Settings = settings) -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
 
     @app.exception_handler(ModelApiError)
-    async def refused(_request: Request, exc: ModelApiError) -> JSONResponse:
-        return _error_response(exc)
+    async def refused(request: Request, exc: ModelApiError) -> JSONResponse:
+        return _error_response(exc, request.url.path)
 
     @app.exception_handler(StarletteHTTPException)
-    async def http_refused(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def http_refused(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         kind = "not_found_error" if exc.status_code == 404 else "invalid_request_error"
-        return JSONResponse(_error_body(f"ERROR_MODEL_API_HTTP_{exc.status_code}", str(exc.detail), kind), status_code=exc.status_code)
+        body = _error_body_for(request.url.path, f"ERROR_MODEL_API_HTTP_{exc.status_code}", str(exc.detail), kind)
+        return JSONResponse(body, status_code=exc.status_code)
 
     async def forward(request: Request, path: str, need: str) -> Response:
         raw = await _read_body(request)
@@ -476,6 +522,7 @@ def create_model_api(cfg: Settings = settings) -> FastAPI:
     async def embeddings(request: Request) -> Response:
         return await forward(request, "/embeddings", "embedding.generate")
 
+    model_api_ollama.register(app, cfg)
     return app
 
 
@@ -557,3 +604,7 @@ def listener_answers(port: int | None = None) -> bool:
         return False
     finally:
         connection.close()
+
+
+# Imported last: the Ollama-format endpoints are built from the pieces above.
+from . import model_api_ollama
