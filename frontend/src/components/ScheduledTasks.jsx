@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { STATE_LABEL } from "../feed.js";
 import { modelLabel, modelOf } from "./ModelSetup.jsx";
+import { MODE_LABEL } from "../modes.js";
 
-const MODE_LABEL = { plan: "Plan", ask: "Ask first", auto: "Auto (local read-only)" };
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const OUTCOME_LABEL = {
   STARTED: "Started",

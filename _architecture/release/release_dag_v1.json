@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-dag/1.0",
-  "updated_utc": "2026-12-13T16:52:54Z",
+  "updated_utc": "2026-12-20T23:47:06Z",
   "nodes": [
     {
       "node_id": "N00",
@@ -448,10 +448,11 @@
       "expected_rework_cost": "HIGH",
       "evidence_required": [
         "rendered QA at desktop and 390px widths",
-        "phone access (SD-012): sign-in from a real iPhone over a real network"
+        "phone access (SD-012): sign-in from a real iPhone over a real network",
+        "VoiceOver in the macOS app (TGT-036) and software keyboard on a real iPhone (MOB-F01)"
       ],
       "blocker": null,
-      "notes": "Conversation-first GUI with Sources/Memory/Provenance/Settings; GIS/OCR/Code workspaces open. SD-012 (phone access) is implemented and PROVISIONAL until a physical iPhone session is observed."
+      "notes": "Conversation-first GUI with Sources/Memory/Provenance/Settings and GIS/OCR/Code/Artifacts workspaces. 11 of 15 rows PASS (GOAL-002 and MOB-F20 via rendered QA run 50692544847, PR #419). Open: TGT-036, MOB-F01 and SD-012 need a Mac with VoiceOver or a physical iPhone (docs/release/N17_DEVICE_CHECKS.md); INV-022 needs an owner decision on the Workbench planning surface."
     },
     {
       "node_id": "N18",

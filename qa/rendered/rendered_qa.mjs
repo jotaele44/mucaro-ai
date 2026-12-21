@@ -1,7 +1,7 @@
 // Rendered UI QA (MATRIX-015, MOB F01-F20): drives the real built UI against a real local
 // backend at desktop and iPhone widths, saves screenshots, runs axe, and writes a receipt.
 // Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--only-new] [--scenarios a,b]
-// --only-new runs just the resilience, streams, gate, lan, clipboard and share scenarios; --scenarios picks some of them
+// --only-new runs just the resilience, streams, gate, lan, clipboard, activation and share scenarios; --scenarios picks some of them
 // (development aids: their receipts are marked partial).
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, webkit, devices } from "playwright";
@@ -18,7 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const args = process.argv.slice(2);
 const argValue = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-const scenarioFilter = argValue("--scenarios", "").split(",").filter(Boolean); // resilience,streams,gate,lan,clipboard,share
+const scenarioFilter = argValue("--scenarios", "").split(",").filter(Boolean); // resilience,streams,gate,lan,clipboard,activation,share
 const onlyNew = args.includes("--only-new") || scenarioFilter.length > 0;
 const wantScenario = (name) => scenarioFilter.length === 0 || scenarioFilter.includes(name);
 const browserName = argValue("--browser", "chromium");
@@ -574,6 +574,21 @@ async function scenario(browser, base, viewport, contextOptions) {
   const layoutOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   check("no horizontal page overflow", viewport, !layoutOverflow);
   check("no console errors", viewport, consoleErrors.length === 0, consoleErrors.join(" | "));
+
+  // GOAL-002: the whole interaction model held in this one conversation at this width: ask, inspect the evidence,
+  // approve and execute a tool, plan without executing, stop and queue, refine by editing, and save (export).
+  const chain = [
+    "answer completes with citations",
+    "citation opens exact source evidence",
+    "permission sheet shows the exact tool and arguments",
+    "tool drawer lists the executed call",
+    "plan mode shows the plan and executes nothing (F06)",
+    "stop interrupts and the queued message then runs (F03)",
+    "received message edit renders explicit provenance marker",
+    "Save as Markdown downloads the answer with its question and sources",
+  ];
+  const missing = chain.filter((name) => !checks.some((row) => row.name === name && row.viewport === viewport && row.pass));
+  check("ask, inspect, execute, plan, stop, refine and save all passed in one conversation (GOAL-002)", viewport, missing.length === 0, missing.length ? `not passed: ${missing.join("; ")}` : `${chain.length} steps`);
   await context.close();
   return axeRuns;
 }
@@ -1987,6 +2002,92 @@ async function clipboardScenario(browser, base) {
   });
 }
 
+// MOB-F20: Copy and Read aloud do their job, not only render. A spy stands in for speechSynthesis, so this proves the
+// control hands the answer's text to the platform and stops it again; it does not prove that audio is heard.
+async function activationScenario(browser, base) {
+  const speechSpy = () => {
+    window.__speech = { spoken: [], cancels: 0, last: null };
+    if (typeof window.SpeechSynthesisUtterance !== "function") {
+      window.SpeechSynthesisUtterance = function SpeechSynthesisUtterance(text) {
+        this.text = text;
+      };
+    }
+    const synth = {
+      speaking: false,
+      pending: false,
+      paused: false,
+      speak(utterance) {
+        window.__speech.spoken.push(String(utterance.text));
+        window.__speech.last = utterance;
+      },
+      cancel() {
+        window.__speech.cancels += 1;
+      },
+      getVoices: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+  };
+  const isChromium = browserType === chromium;
+  await guarded("message actions activate (MOB-F20)", "desktop", async () => {
+    const context = await browser.newContext({ ...desktopProfile(), baseURL: base });
+    if (isChromium) await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await context.addInitScript(speechSpy);
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      await ask(page, "How does source lineage work?");
+      const answer = page.locator("article.run").last().locator(".assistant-bubble");
+      const readButton = answer.getByRole("button", { name: "Read message aloud" });
+      const stopButton = answer.getByRole("button", { name: "Stop reading aloud" });
+
+      await readButton.click();
+      await stopButton.waitFor({ timeout: 5000 });
+      let speech = await page.evaluate(() => ({ spoken: window.__speech.spoken, cancels: window.__speech.cancels }));
+      const spoken = speech.spoken[0] || "";
+      check(
+        "Read aloud hands the answer's text to speech synthesis once (MOB-F20)",
+        "desktop",
+        speech.spoken.length === 1 && spoken.includes("Mock cited answer") && (await stopButton.getAttribute("aria-pressed")) === "true",
+        `${speech.spoken.length} utterance(s): ${JSON.stringify(spoken.slice(0, 80))}`,
+      );
+      await page.evaluate(() => window.__speech.last?.onend?.());
+      check("the control returns to Read aloud when speech ends (MOB-F20)", "desktop", await readButton.waitFor({ timeout: 5000 }).then(() => true, () => false));
+
+      await readButton.click();
+      await stopButton.waitFor({ timeout: 5000 });
+      const cancelsBefore = (await page.evaluate(() => window.__speech.cancels));
+      await stopButton.click();
+      const returned = await readButton.waitFor({ timeout: 5000 }).then(() => true, () => false);
+      speech = await page.evaluate(() => ({ spoken: window.__speech.spoken, cancels: window.__speech.cancels }));
+      check(
+        "Stop cancels speech and restores the control (MOB-F20)",
+        "desktop",
+        returned && speech.cancels === cancelsBefore + 1 && speech.spoken.length === 2 && (await readButton.getAttribute("aria-pressed")) === "false",
+        `cancels ${cancelsBefore} -> ${speech.cancels}, utterances ${speech.spoken.length}`,
+      );
+
+      if (isChromium) {
+        await answer.getByRole("button", { name: "Copy message text" }).click();
+        await page.waitForFunction(() => document.querySelector('div.sr-only[role="status"]')?.textContent?.includes("Copied to clipboard."), null, { timeout: 5000 }).catch(() => {});
+        const clipboard = await page.evaluate(() => navigator.clipboard.readText()).catch((err) => `READ_FAILED ${err}`);
+        check(
+          "Copy puts the answer's exact text on the system clipboard (MOB-F20)",
+          "desktop",
+          clipboard === spoken && clipboard.includes("Mock cited answer"),
+          `${clipboard.length} characters: ${JSON.stringify(clipboard.slice(0, 80))}`,
+        );
+      } else {
+        skippedNotes.push("Native clipboard read-back (MOB-F20) runs only in Chromium: WebKit has no clipboard-read permission grant. WebKit keeps the selection-copy checks (M25).");
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 async function shareScenario(browser, base) {
   const shareStatus = async (page) => {
     await page.waitForFunction(() => /^(Shared|Sharing|This browser)/.test(document.querySelector('div.sr-only[role="status"]')?.textContent || ""), null, { timeout: 5000 }).catch(() => {});
@@ -2270,6 +2371,7 @@ try {
     else skippedNotes.push("Network-address checks (remote-client refusal, phone link, cleartext notice, weak-token refusal) did not run: this machine has no non-loopback IPv4 address.");
   }
   if (wantScenario("clipboard")) await clipboardScenario(browser, base);
+  if (wantScenario("activation")) await activationScenario(browser, base);
   if (wantScenario("share")) await shareScenario(browser, base);
   if (!onlyNew) {
     await offlineScenario(browser, base, "desktop", { viewport: { width: 1440, height: 900 } }, async () => {
