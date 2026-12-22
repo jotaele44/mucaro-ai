@@ -119,6 +119,7 @@ class _Corpus:
         self._counts: list[Counter[str]] | None = None
         self._tfidf: tuple[list[dict[str, float]], dict[str, float]] | None = None
         self._bm25: tuple[list[int], float, Counter[str]] | None = None
+        self._postings: dict[str, tuple[int, ...]] | None = None
         self._fingerprint: str | None = None
 
     def tokens(self) -> list[list[str]]:
@@ -147,6 +148,21 @@ class _Corpus:
             self._bm25 = (doc_lengths, avg_doc_length, document_frequencies)
         return self._bm25
 
+    def postings(self) -> dict[str, tuple[int, ...]]:
+        """Inverted index: each term to the ascending entries whose tokens contain it."""
+        if self._postings is None:
+            building: dict[str, list[int]] = {}
+            for entry, tokens in enumerate(self.tokens()):
+                for term in set(tokens):
+                    building.setdefault(term, []).append(entry)
+            self._postings = {term: tuple(entries) for term, entries in building.items()}
+        return self._postings
+
+    def candidates(self, terms: Any) -> list[int]:
+        """Entries sharing at least one of terms, in ascending order. Every strategy scores a chunk that shares no
+        query term as zero and drops it, so scoring only these gives the same results as scanning every entry."""
+        return _union_postings(self.postings(), terms)
+
     def fingerprint(self) -> str:
         if self._fingerprint is None:
             self._fingerprint = fingerprint_chunks(self._fingerprint_source)
@@ -161,6 +177,15 @@ class _Corpus:
         normalized["text"] = text
         normalized["chunk_index"] = chunk_index
         return normalized
+
+
+def _union_postings(postings: dict[Any, tuple[int, ...]], terms: Any) -> list[int]:
+    found: set[int] = set()
+    for term in terms:
+        entries = postings.get(term)
+        if entries:
+            found.update(entries)
+    return sorted(found)
 
 
 _CORPUS_CACHE: OrderedDict[tuple, _Corpus] = OrderedDict()
@@ -249,7 +274,9 @@ def lexical_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, 
     q_tokens = tokenize(query)
     q_counts = Counter(q_tokens)
     scored: list[dict[str, Any]] = []
-    for entry, (c_tokens, c_counts) in enumerate(zip(corpus.tokens(), corpus.counts(), strict=True)):
+    all_tokens, all_counts = corpus.tokens(), corpus.counts()
+    for entry in corpus.candidates(q_counts):
+        c_tokens, c_counts = all_tokens[entry], all_counts[entry]
         if not c_tokens:
             continue
         score = _lexical_score(q_counts, c_counts)
@@ -276,7 +303,9 @@ def vector_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, t
     chunk_vectors, idf = corpus.tfidf()
     query_vector = tfidf_vector(q_tokens, idf)
     scored: list[dict[str, Any]] = []
-    for entry, (c_tokens, chunk_vector) in enumerate(zip(corpus.tokens(), chunk_vectors, strict=True)):
+    all_tokens = corpus.tokens()
+    for entry in corpus.candidates(q_tokens):
+        c_tokens, chunk_vector = all_tokens[entry], chunk_vectors[entry]
         score = cosine_similarity(query_vector, chunk_vector)
         if score <= 0:
             continue
@@ -303,7 +332,9 @@ def bm25_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, top
     document_count = len(tokenized_chunks)
 
     scored: list[dict[str, Any]] = []
-    for entry, (c_tokens, c_counts, doc_length) in enumerate(zip(tokenized_chunks, corpus.counts(), doc_lengths, strict=True)):
+    all_counts = corpus.counts()
+    for entry in corpus.candidates(q_tokens):
+        c_tokens, c_counts, doc_length = tokenized_chunks[entry], all_counts[entry], doc_lengths[entry]
         if not c_tokens or avg_doc_length <= 0:
             continue
         score = 0.0
@@ -340,7 +371,9 @@ def hybrid_retrieve(query: str, chunks: list[dict[str, Any]] | None = None, *, t
     chunk_vectors, idf = corpus.tfidf()
     query_vector = tfidf_vector(q_tokens, idf)
     scored: list[dict[str, Any]] = []
-    for entry, (c_tokens, c_counts, chunk_vector) in enumerate(zip(corpus.tokens(), corpus.counts(), chunk_vectors, strict=True)):
+    all_tokens, all_counts = corpus.tokens(), corpus.counts()
+    for entry in corpus.candidates(q_counts):
+        c_tokens, c_counts, chunk_vector = all_tokens[entry], all_counts[entry], chunk_vectors[entry]
         lexical_score = _lexical_score(q_counts, c_counts)
         vector_score = cosine_similarity(query_vector, chunk_vector)
         if lexical_score <= 0 and vector_score <= 0:
@@ -377,7 +410,7 @@ def persistent_retrieve(
     loaded = load_persistent_index_prepared(cfg)
     if loaded is None:
         return _error("ERROR_PERSISTENT_INDEX_MISSING", query, warnings=["RUN_INGEST_TO_BUILD_INDEX"])
-    index, prepared_entries, idf = loaded
+    index, prepared_entries, idf, postings = loaded
     if index.get("chunks_fingerprint") != _corpus(chunks).fingerprint():
         return _error("ERROR_PERSISTENT_INDEX_STALE", query, warnings=["RUN_INGEST_TO_REBUILD_INDEX"])
 
@@ -389,7 +422,8 @@ def persistent_retrieve(
     query_vector = tfidf_vector(q_tokens, idf)
     q_token_set = set(q_tokens)
     scored: list[dict[str, Any]] = []
-    for chunk, vector, token_set in prepared_entries:
+    for position in _union_postings(postings, [term for term, value in query_vector.items() if value]):
+        chunk, vector, token_set = prepared_entries[position]
         vector_score = cosine_similarity(query_vector, vector)
         if vector_score <= 0:
             continue
