@@ -208,7 +208,8 @@ def get_semantic_store_status(chunks: list[dict[str, Any]], cfg: Settings = sett
 
 class PreparedSemanticStore:
     """The parts of a semantic store every query needs, computed once per store instead of once per question:
-    each usable entry's chunk, embedding as a sparse dict, and token sets, plus search-token document frequencies.
+    each usable entry's chunk, embedding as a sparse dict, and token sets, plus search-token document frequencies and
+    an inverted index from each search token to the ascending positions of the usable entries that have it.
     The values and their order are exactly what the per-query loop used to build."""
 
     def __init__(self, store: dict[str, Any]) -> None:
@@ -236,6 +237,21 @@ class PreparedSemanticStore:
                 (chunk, {str(index): float(value) for index, value in enumerate(embedding) if value}, set(search_tokens), set(tokens))
             )
         self.entries = usable
+        building: dict[Any, list[int]] = {}
+        for position, (_, _, search_tokens, _) in enumerate(usable):
+            for token in search_tokens:
+                building.setdefault(token, []).append(position)
+        self.postings = {token: tuple(positions) for token, positions in building.items()}
+
+    def candidates(self, search_tokens: set[str]) -> list[int]:
+        """Positions of the entries sharing a search token with the query, ascending. An entry with none has no
+        matched terms and is skipped by the query loop, so scoring only these gives the same results."""
+        found: set[int] = set()
+        for token in search_tokens:
+            positions = self.postings.get(token)
+            if positions:
+                found.update(positions)
+        return sorted(found)
 
 
 _LOADED_STORE: dict[str, tuple[tuple[int, int, int], dict[str, Any], PreparedSemanticStore]] = {}
@@ -276,7 +292,8 @@ def query_semantic_store(
     absent = prepared.entry_count + 1
     query_weight_total = sum(1 / max(1, search_document_frequency.get(token, absent)) for token in q_search_tokens)
     scored: list[dict[str, Any]] = []
-    for chunk, embedding, search_tokens, tokens in prepared.entries:
+    for position in prepared.candidates(q_search_tokens):
+        chunk, embedding, search_tokens, tokens = prepared.entries[position]
         matched_terms = sorted(q_search_tokens.intersection(search_tokens))
         if not matched_terms:
             continue
