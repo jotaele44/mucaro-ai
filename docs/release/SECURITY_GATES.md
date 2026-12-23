@@ -39,8 +39,10 @@ that the vulnerable path is not applicable.
 A Python exception names one advisory, one package and one exact version, and has
 an end date (`expires`). It stops applying after that date, when the advisory
 names a fixed version, or when PyPI's newest release no longer carries the
-advisory. If PyPI cannot be reached, it does not apply. The three dependency
-audits in `scripts/certify_release.py` follow the same rule. Remove the entry when
+advisory. If PyPI cannot be reached, it does not apply. The Python
+dependency audits in `scripts/certify_release.py` follow the same rule. They cover
+`backend/requirements.txt`, both runtime locks, the four double-click setup locks
+and the launcher build requirements. Remove the entry when
 the pin moves; a test fails if it names a version that is no longer locked.
 
 S607 residual risk: executable names such as `git`, `codesign`, `lsof`,

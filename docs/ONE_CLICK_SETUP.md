@@ -104,7 +104,11 @@ with the pinned uv for the pinned Python, ignoring anything published after `PY_
 so the same inputs always give the same files; `--check` regenerates into a temporary folder
 and fails unless the committed locks are identical (the Linux CI job runs it).
 `backend/tests/test_python_locks.py` checks that each lock is fully hash-pinned and pins exactly
-the `pyproject.toml` versions of the extras the setup installs on that platform. A changed lock
+the `pyproject.toml` versions of the extras the setup installs on that platform.
+`scripts/certify_release.py` audits every lock for published advisories. When a package that only
+comes in through another one needs a fix, set its `PY_SECURITY_<NAME>_VERSION` and
+`PY_EXCLUDE_NEWER_<NAME>` in `scripts/one_click_pins.env`, list it in `compile_lock`
+(`scripts/lock_python_deps.py`), and regenerate. A changed lock
 makes the next double-click reinstall the Python packages once.
 
 ## Supported platforms
