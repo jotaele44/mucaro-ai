@@ -244,38 +244,32 @@ def test_certify_release_includes_package_artifact_gate(monkeypatch, capsys):
     assert "PASS package_artifact manifest_member_count=1" in output
     assert "PASS package_artifact_verify manifest_member_count=1" in output
     assert "CERTIFY_RELEASE_OK" in output
-    assert (
-        "python_runtime_lock_audit",
-        [
-            sys.executable,
-            "-m",
-            "pip_audit",
-            "-r",
-            "packaging/runtime/requirements-macos-x86_64.lock",
-            "--no-deps",
-            "--disable-pip",
-            "--strict",
-            "--progress-spinner",
-            "off",
-        ],
-        certify_release.ROOT,
-    ) in calls
-    assert (
-        "python_runtime_arm64_lock_audit",
-        [
-            sys.executable,
-            "-m",
-            "pip_audit",
-            "-r",
-            "packaging/runtime/requirements-macos-arm64.lock",
-            "--no-deps",
-            "--disable-pip",
-            "--strict",
-            "--progress-spinner",
-            "off",
-        ],
-        certify_release.ROOT,
-    ) in calls
+    audits = {
+        "python_runtime_lock_audit": "packaging/runtime/requirements-macos-x86_64.lock",
+        "python_runtime_arm64_lock_audit": "packaging/runtime/requirements-macos-arm64.lock",
+        "python_one_click_macos_arm64_lock_audit": "packaging/one_click/requirements-aarch64-apple-darwin.lock",
+        "python_one_click_macos_x86_64_lock_audit": "packaging/one_click/requirements-x86_64-apple-darwin.lock",
+        "python_one_click_linux_lock_audit": "packaging/one_click/requirements-x86_64-unknown-linux-gnu.lock",
+        "python_one_click_windows_lock_audit": "packaging/one_click/requirements-x86_64-pc-windows-msvc.lock",
+        "python_launcher_build_audit": "packaging/launchers/build-requirements.txt",
+    }
+    for name, lock in audits.items():
+        assert (
+            name,
+            [
+                sys.executable,
+                "-m",
+                "pip_audit",
+                "-r",
+                lock,
+                "--no-deps",
+                "--disable-pip",
+                "--strict",
+                "--progress-spinner",
+                "off",
+            ],
+            certify_release.ROOT,
+        ) in calls
 
 
 def test_certify_release_npm_audit_uses_working_node_fallback(monkeypatch):
