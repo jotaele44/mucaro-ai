@@ -218,5 +218,15 @@
       "evidence": "backend/tests/test_model_download.py"
     }
   ],
-  "vulnerability_dispositions": []
+  "vulnerability_dispositions": [
+    {
+      "id": "CVE-2026-137940",
+      "package": "pillow",
+      "version": "13.0.0",
+      "expires": "2027-01-31",
+      "classification": "NOT_APPLICABLE",
+      "rationale": "The advisory (GHSA-rr9w-vmjp-9cg9, moderate, published 2026-12-22) is a process crash in ImageMath integer divide and modulo on a crafted 32-bit image. Mucaro never imports ImageMath, and no other dependency requires Pillow. No fixed release exists yet: 13.0.0 is the newest on PyPI. Dated exception approved by the owner on 2026-12-23; the gates stop honouring it after the end date, or as soon as a release without this advisory is published.",
+      "evidence": "backend/tests/test_security_gates.py"
+    }
+  ]
 }

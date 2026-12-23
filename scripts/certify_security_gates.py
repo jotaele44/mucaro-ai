@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.app.release_receipts import write_release_receipt
 from backend.app.security_gates import (
+    judge_python_audit,
     listening_addresses,
     lock_integrity,
     loopback_only,
@@ -37,6 +39,7 @@ from backend.app.security_gates import (
     shell_true_uses,
     static_security_findings,
     triage_findings,
+    unexpired_dispositions,
     xml_amplification_protected,
 )
 
@@ -102,15 +105,9 @@ def python_vulnerability_gate(out: Path, dispositions: dict[str, Any]) -> dict[s
     except json.JSONDecodeError:
         return gate("python_vulnerabilities", False, f"pip-audit produced no report: {proc.stderr.strip()[-400:]}")
     (out / "pip-audit-macos-lock.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    accepted = {row["id"] for row in dispositions.get("vulnerability_dispositions", [])}
-    found = [
-        {"package": dep["name"], "version": dep["version"], "id": vuln["id"], "fix_versions": vuln.get("fix_versions", [])}
-        for dep in report.get("dependencies", [])
-        for vuln in dep.get("vulns", [])
-    ]
-    unresolved = [row for row in found if row["id"] not in accepted]
-    audited = len(report.get("dependencies", []))
-    return gate("python_vulnerabilities", not unresolved and audited > 0, {"audited": audited, "known": found, "unresolved": unresolved})
+    judged = judge_python_audit(report, dispositions.get("vulnerability_dispositions", []), today=datetime.now(UTC).date())
+    ok = judged.pop("ok")
+    return gate("python_vulnerabilities", ok, judged)
 
 
 def npm_vulnerability_gate(out: Path, dispositions: dict[str, Any]) -> dict[str, Any]:
@@ -121,7 +118,7 @@ def npm_vulnerability_gate(out: Path, dispositions: dict[str, Any]) -> dict[str,
         return gate("npm_vulnerabilities", False, f"npm audit produced no report: {proc.stderr.strip()[-400:]}")
     (out / "npm-audit-frontend.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     counts = report.get("metadata", {}).get("vulnerabilities", {})
-    accepted = {row["id"] for row in dispositions.get("vulnerability_dispositions", [])}
+    accepted = {row["id"] for row in unexpired_dispositions(dispositions.get("vulnerability_dispositions", []), datetime.now(UTC).date())}
     unresolved = sorted(name for name in report.get("vulnerabilities", {}) if f"npm:{name}" not in accepted)
     return gate("npm_vulnerabilities", not unresolved, {"counts": counts, "unresolved": unresolved})
 

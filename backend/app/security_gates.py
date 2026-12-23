@@ -13,7 +13,10 @@ import os
 import re
 import subprocess
 import sys
+import urllib.request
 import uuid
+from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -253,6 +256,76 @@ def triage_findings(findings: list[dict[str, Any]], dispositions: dict[str, Any]
         "blocking_high_or_critical": blocking,
         "ok": not untriaged and not blocking,
     }
+
+
+# --- known vulnerabilities and dated exceptions -------------------------------------------
+
+
+def unexpired_dispositions(rows: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Vulnerability exceptions still in force. One without a readable end date is never in force."""
+    kept = []
+    for row in rows:
+        try:
+            expires = date.fromisoformat(str(row.get("expires")))
+        except ValueError:
+            continue
+        if today <= expires:
+            kept.append(row)
+    return kept
+
+
+def pypi_latest(package: str) -> tuple[str, set[str]]:
+    """The newest release of a package on PyPI and the advisory ids (with aliases) known for it."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", package):
+        raise ValueError(f"not a package name: {package!r}")
+    with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/json", timeout=30) as response:
+        payload = json.load(response)
+    ids: set[str] = set()
+    for row in payload.get("vulnerabilities") or []:
+        if not row.get("withdrawn"):
+            ids.update([row["id"], *(row.get("aliases") or [])])
+    return str(payload["info"]["version"]), ids
+
+
+def judge_python_audit(
+    report: dict[str, Any],
+    rows: list[dict[str, Any]],
+    *,
+    today: date,
+    latest: Callable[[str], tuple[str, set[str]]] = pypi_latest,
+) -> dict[str, Any]:
+    """Split a pip-audit JSON report into accepted and unresolved findings.
+
+    An exception covers one advisory in one package version, until its end date, and only while no
+    fixed release exists: neither the advisory nor PyPI's newest release may offer one. When PyPI
+    cannot be asked, the exception does not apply.
+    """
+    in_force = {(row["id"], row["package"], row["version"]) for row in unexpired_dispositions(rows, today)}
+    recorded = {(row["id"], row["package"], row["version"]) for row in rows}
+    dependencies = report.get("dependencies", [])
+    accepted, unresolved = [], []
+    for dep in dependencies:
+        for vuln in dep.get("vulns", []):
+            ids = {vuln["id"], *(vuln.get("aliases") or [])}
+            fixes = vuln.get("fix_versions") or []
+            finding = {"package": dep["name"], "version": dep["version"], "id": vuln["id"], "fix_versions": fixes}
+            keys = {(item, dep["name"], dep["version"]) for item in ids}
+            if not keys & in_force:
+                reason = "exception expired" if keys & recorded else "no recorded exception"
+            elif fixes:
+                reason = "exception void: the advisory names a fixed version"
+            else:
+                try:
+                    newest, newest_ids = latest(dep["name"])
+                except (OSError, ValueError, KeyError) as exc:
+                    reason = f"exception not applied: PyPI could not be asked ({type(exc).__name__})"
+                else:
+                    reason = "" if newest == dep["version"] or ids & newest_ids else f"exception void: {newest} is published without this advisory"
+            if reason:
+                unresolved.append({**finding, "reason": reason})
+            else:
+                accepted.append(finding)
+    return {"audited": len(dependencies), "accepted": accepted, "unresolved": unresolved, "ok": bool(dependencies) and not unresolved}
 
 
 def shell_true_uses(root: Path, targets: list[str]) -> list[str]:
