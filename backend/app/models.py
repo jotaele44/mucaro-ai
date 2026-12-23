@@ -86,6 +86,16 @@ class ModelCopyRequest(BaseModel):
     destination: str = Field(min_length=1, max_length=250)
 
 
+class ModelApiSwitchRequest(BaseModel):
+    enabled: bool
+    port: int | None = Field(default=None, ge=1024, le=65535)
+
+
+class ModelApiKeyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    scopes: list[str] | None = Field(default=None, max_length=4)
+
+
 class EngineLoadRequest(BaseModel):
     model: str = Field(min_length=1, max_length=250)
 

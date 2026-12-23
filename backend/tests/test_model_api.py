@@ -498,7 +498,7 @@ def test_serve_still_starts_mucaro_when_the_model_api_port_is_taken(keep_termina
 ALLOWED_MODULES = frozenset(
     {
         "auth", "capability_policy", "config", "contracts", "distribution_policy", "error_categories", "gguf_meta",
-        "governance_audit", "http_guards", "local_tools", "model_api", "model_api_keys", "model_engine",
+        "governance_audit", "http_guards", "local_tools", "model_api", "model_api_keys", "model_api_ollama", "model_engine",
         "model_scheduler", "model_store", "permission_engine", "permissions", "utils",
     }
 )
@@ -515,7 +515,7 @@ def test_the_model_api_has_exactly_its_listed_routes(cfg: Settings) -> None:  # 
     app = model_api.create_model_api(cfg)
     live = {(method, route.path) for route in app.routes for method in getattr(route, "methods", set()) - {"HEAD"}}
     assert live == set(model_api.ROUTES)
-    assert all(path == "/health" or path.startswith("/v1/") for _, path in live)
+    assert all(path == "/health" or path.startswith(("/v1/", "/api/")) for _, path in live)
 
 
 def test_the_model_api_loads_no_module_that_holds_sources_memory_tools_or_conversations() -> None:

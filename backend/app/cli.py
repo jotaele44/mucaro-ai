@@ -3678,20 +3678,25 @@ def run_serve(args: argparse.Namespace, cfg: Settings) -> int:
     except SecurityProfileError as exc:
         emit_error(exc.status, exc.detail)
         return 2
-    listener = None
-    if args.model_api or args.model_api_port is not None or _model_api_enabled_by_environment():
-        from . import model_api
+    from . import model_api, model_api_settings
 
-        if args.reload:
-            # With --reload the service runs in a child process, and loaded models belong to that process.
-            emit_error("ERROR_MODEL_API_NOT_WITH_RELOAD", "The model API cannot be started together with --reload.")
-            return 2
-        try:
-            listener = model_api.start_listener(cfg, port=args.model_api_port)
-        except model_api.ModelApiListenerError as exc:
-            # The Mucaro service itself still starts.
-            emit_error(exc.status, exc.detail)
-        else:
+    asked = args.model_api or args.model_api_port is not None or _model_api_enabled_by_environment()
+    if asked and args.reload:
+        # With --reload the service runs in a child process, and loaded models belong to that process.
+        emit_error("ERROR_MODEL_API_NOT_WITH_RELOAD", "The model API cannot be started together with --reload.")
+        return 2
+    if args.reload:
+        os.environ[model_api_settings.RELOAD_ENV] = "1"
+    else:
+        os.environ.pop(model_api_settings.RELOAD_ENV, None)
+    try:
+        # A flag or the environment turns it on; otherwise the switch saved from Settings decides.
+        listener = model_api.CONTROL.start(cfg, port=args.model_api_port) if asked else model_api_settings.start_if_saved(cfg)
+    except model_api.ModelApiListenerError as exc:
+        # The Mucaro service itself still starts.
+        emit_error(exc.status, exc.detail)
+    else:
+        if listener is not None:
             print(f"MODEL_API_LISTENING {listener.url}", file=sys.stderr, flush=True)
     # uvicorn shuts down on SIGTERM and then delivers the signal again. Without a handler of our own that second
     # delivery ends the process at once, before the engines below are stopped.
@@ -3700,8 +3705,7 @@ def run_serve(args: argparse.Namespace, cfg: Settings) -> int:
     try:
         uvicorn.run("backend.app.main:app", host=args.host, port=args.port, reload=args.reload)
     finally:
-        if listener is not None:
-            listener.stop()
+        model_api.CONTROL.stop()
         shutdown_engines()
     return 0
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "../../api.js";
 import { CleartextNotice } from "../CleartextNotice.jsx";
 import { ModelSetup, modelOf } from "../ModelSetup.jsx";
+import { ModelApiPanel } from "../ModelApiPanel.jsx";
 import { ModelStore } from "../ModelStore.jsx";
 import { VoiceSettings } from "../VoiceSettings.jsx";
 import { ConnectorSettings } from "../ConnectorSettings.jsx";
@@ -44,6 +45,8 @@ export function SettingsWorkspace({ options, onOptionsChange, announce }) {
       <p className="muted small">Each chat keeps the model it was started with; change it from the chat's Model button.</p>
 
       <ModelStore announce={announce} onChanged={() => setStoreVersion((version) => version + 1)} />
+
+      <ModelApiPanel announce={announce} />
 
       <VoiceSettings announce={announce} />
 

@@ -1547,7 +1547,7 @@ If Mucaro is killed, its engine processes keep running. They are stopped the nex
 ### Model API for other applications
 
 Other programs on this computer (an editor, a script, an agent framework) can use the models in Mucaro's model
-store through an API in the OpenAI format. It is off unless you start it, listens on `127.0.0.1` only, and every
+store through an API in the OpenAI format or in Ollama's format. It is off unless you start it, listens on `127.0.0.1` only, and every
 request needs a key.
 
 ```bash
@@ -1570,9 +1570,27 @@ the model API without the flag, and is also read by the desktop app.
 | `POST /v1/completions` | Text completion, plain or streamed |
 | `POST /v1/embeddings` | Only for a model imported as an embedding model |
 
+Programs written for Ollama use the same port and the same key, with the address `http://127.0.0.1:11435` (no
+`/v1`). The key goes in an `Authorization: Bearer mk-...` header; with the `ollama` Python client that is
+`Client(host="http://127.0.0.1:11435", headers={"Authorization": "Bearer mk-..."})`.
+
+| Endpoint (Ollama format) | What it does |
+| --- | --- |
+| `GET /api/version`, `GET /api/tags`, `POST /api/show` | Version, models in the model store, details of one model |
+| `GET /api/ps` | Models loaded right now |
+| `POST /api/chat` | Chat. Streams lines of JSON unless `"stream": false`. Tools, `format` (`"json"` or a schema) and the sampling options (`temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop`, `num_predict`, the penalties) are passed on |
+| `POST /api/generate` | One prompt, with an optional `system`. `"raw": true` skips the model's chat template. An empty prompt loads the model; with `"keep_alive": 0` it unloads it |
+| `POST /api/embed` | Only for a model imported as an embedding model |
+| `POST /api/copy`, `DELETE /api/delete` | Give a model a second name, or delete one. These need a key created with `--scope manage`; a model that is answering a request is not deleted |
+
+Different from Ollama: a key is always required; `/api/pull`, `/api/create` and `/api/push` answer 501 (download a
+model in Settings or with `mucaro pull`); images and `suffix` are refused; `keep_alive` on a normal request,
+`think`, `logprobs` and `num_ctx` are accepted and ignored; `load_duration` is always 0.
+
 What it does and does not do:
 
-- A request goes to the built-in engine with only the model name rewritten. Mucaro adds no prompt, no sources, no
+- A request goes to the built-in engine with only the model name rewritten (OpenAI format) or rewritten into the
+  engine's format and back (Ollama format). Mucaro adds no prompt, no sources, no
   memory and no tools, and nothing sent here is stored as a conversation.
 - Keys: `mucaro model-api keys list` shows names, ids and last use, never the key. `keys revoke <id>` stops a key at
   the next request. Only a SHA-256 of each key is stored (`processed/model_api_keys.json`). The operator token does
@@ -1583,11 +1601,15 @@ What it does and does not do:
 - `mucaro model-api status` shows whether the listener answers, the address, and the number of active keys.
 - If the port is taken, Mucaro still starts and prints `ERROR_MODEL_API_PORT_UNAVAILABLE`. It cannot be combined
   with `--reload`. It is not available in the Mac App Store edition.
-- Not built yet: Ollama-format endpoints (`/api/chat` and others), a Settings screen for the switch and the keys,
-  listening on other addresses.
-- Tested with the real pinned engine and the 260-thousand-parameter test model on Linux (chat and completion).
-  Tool calls, structured output and embeddings through it are tested against a scripted engine only; what a real
-  model does with them depends on the model. Not run on macOS.
+- In the app: Settings, "Other applications on this computer", has the same switch, the port, the two addresses
+  and the keys (make, copy once, revoke). The switch is saved and applied the next time `mucaro serve` or the
+  desktop app starts; `--model-api` and `MUCARO_AI_MODEL_API=1` turn it on whatever is saved. Switching it off
+  stops the listener and leaves loaded models loaded.
+- Not built yet: downloading a model through the API, listening on other addresses.
+- Tested with the real pinned engine and the 260-thousand-parameter test model on Linux (chat and completion in
+  both formats, and once with the official `openai` and `ollama` Python clients). Tool calls, structured output
+  and embeddings through it are tested against a scripted engine only; what a real model does with them depends
+  on the model. Not run on macOS.
 
 ## Live Model Mode
 

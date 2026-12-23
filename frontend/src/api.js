@@ -264,6 +264,10 @@ export const api = {
   models: () => request("/models"),
   saveModelSettings: (payload) => request("/models/settings", json("PUT", payload)),
   // Mucaro's own model store, and downloads into it. A download is only ever started by the person, from Hugging Face.
+  modelApi: () => request("/model-api"),
+  setModelApi: (enabled, port) => request("/model-api", json("PUT", port ? { enabled, port } : { enabled })),
+  createModelApiKey: (name, scopes) => request("/model-api/keys", json("POST", { name, scopes })),
+  revokeModelApiKey: (id) => request(`/model-api/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   engineModels: () => request("/engine/models"),
   removeEngineModel: (ref) => request(`/engine/models/${ref.split("/").map(encodeURIComponent).join("/")}`, { method: "DELETE" }),
   pullModel: (source, { name, replace = false } = {}) => request("/engine/models/pull", json("POST", { source, name: name || null, replace })),

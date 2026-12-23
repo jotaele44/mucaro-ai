@@ -9,6 +9,7 @@ It accepts the arguments Mucaro passes, records them, and serves the small part 
                          ``crash_on_chat_once`` (the first process to get a chat request dies, later ones answer),
                          ``crash_mid_stream`` (a streamed answer stops after its first piece and the process dies),
                          ``slow_stream`` (a streamed answer sends one piece, then waits until the caller goes away)
+                         ``stream_tools`` (a streamed request with tools gets its tool call in pieces)
 """
 from __future__ import annotations
 
@@ -99,6 +100,22 @@ def main() -> int:
                 with (RECORD / "requests.jsonl").open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps({"pid": os.getpid(), "path": self.path, "payload": payload}) + "\n")
             usage = {"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16}
+            if payload.get("tools") and payload.get("stream") and MODE == "stream_tools":
+                name = payload["tools"][0]["function"]["name"]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                pieces = [
+                    {"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}},
+                    {"index": 0, "function": {"arguments": '{"city": '}},
+                    {"index": 0, "function": {"arguments": '"Ponce"}'}},
+                ]
+                for piece in pieces:
+                    self.wfile.write(f"data: {json.dumps({'choices': [{'delta': {'tool_calls': [piece]}}]})}\n\n".encode())
+                self.wfile.write(f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}]})}\n\n".encode())
+                self.wfile.write(f"data: {json.dumps({'choices': [], 'usage': usage})}\n\n".encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
             if payload.get("tools"):
                 name = payload["tools"][0]["function"]["name"]
                 message = {"role": "assistant", "content": None, "tool_calls": [

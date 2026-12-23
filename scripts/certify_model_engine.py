@@ -133,6 +133,15 @@ def _model_api_observations(cfg: Settings) -> dict[str, Any]:
             port, "POST", "/v1/chat/completions", {"model": MODEL_REF, "messages": messages, "max_tokens": 48, "stream": True}, key
         )
         completion_status, completion = _model_api_call(port, "POST", "/v1/completions", {"model": MODEL_REF, "prompt": "Once upon a time", "max_tokens": 32}, key)
+        # The same model through the Ollama-format endpoints.
+        limit = {"num_predict": 48}
+        _, tags = _model_api_call(port, "GET", "/api/tags", key=key)
+        _, running = _model_api_call(port, "GET", "/api/ps", key=key)
+        o_chat_status, o_chat = _model_api_call(port, "POST", "/api/chat", {"model": MODEL_REF, "messages": messages, "stream": False, "options": limit}, key)
+        o_stream_status, o_stream = _model_api_call(port, "POST", "/api/chat", {"model": MODEL_REF, "messages": messages, "options": limit}, key)
+        o_generate_status, o_generate = _model_api_call(
+            port, "POST", "/api/generate", {"model": MODEL_REF, "prompt": PROMPT, "stream": False, "options": limit}, key
+        )
         engine_pids = [row["pid"] for row in SCHEDULER.ps(cfg)["loaded"]]
         model_api_keys.revoke_key(created["record"]["id"], cfg, actor="engine-live-cert")
         after_revoke, _ = _model_api_call(port, "GET", "/v1/models", key=key)
@@ -147,6 +156,9 @@ def _model_api_observations(cfg: Settings) -> dict[str, Any]:
             pieces += 1 if (choice.get("delta") or {}).get("content") else 0
     chat_reply = json.loads(chat) if chat_status == 200 else {}
     completion_reply = json.loads(completion) if completion_status == 200 else {}
+    o_chat_reply = json.loads(o_chat) if o_chat_status == 200 else {}
+    o_generate_reply = json.loads(o_generate) if o_generate_status == 200 else {}
+    o_lines = [json.loads(line) for line in o_stream.decode("utf-8", "replace").splitlines() if line.strip()] if o_stream_status == 200 else []
     return {
         "health": health,
         "without_key": without_key,
@@ -160,6 +172,18 @@ def _model_api_observations(cfg: Settings) -> dict[str, Any]:
         "completion_status": completion_status,
         "completion_text": (completion_reply.get("choices") or [{}])[0].get("text") or "",
         "after_revoke": after_revoke,
+        "ollama_tags": [row.get("name") for row in json.loads(tags).get("models", [])],
+        "ollama_ps": [row.get("name") for row in json.loads(running).get("models", [])],
+        "ollama_chat_status": o_chat_status,
+        "ollama_chat_text": (o_chat_reply.get("message") or {}).get("content") or "",
+        "ollama_chat_done": o_chat_reply.get("done") is True and int(o_chat_reply.get("eval_count") or 0) > 0,
+        "ollama_stream_status": o_stream_status,
+        "ollama_stream_pieces": sum(1 for line in o_lines if (line.get("message") or {}).get("content")),
+        "ollama_stream_closings": [index for index, line in enumerate(o_lines) if line.get("done") is True],
+        "ollama_stream_lines": len(o_lines),
+        "ollama_stream_errors": sum(1 for line in o_lines if "error" in line),
+        "ollama_generate_status": o_generate_status,
+        "ollama_generate_text": o_generate_reply.get("response") or "",
         "engine_pids": engine_pids,
     }
 
@@ -247,6 +271,13 @@ def certify(work: Path, *, engine_archive: Path | None, model_file: Path | None)
         "model_api_completion_answered": api["completion_status"] == 200 and bool(api["completion_text"].strip()),
         "model_api_revoked_key_refused": api["after_revoke"] == 401,
         "model_api_reused_the_loaded_engine": api["engine_pids"] == [second_pid],
+        "model_api_ollama_lists_the_model_and_shows_it_loaded": api["ollama_tags"] == [f"{MODEL_REF}:latest"] and api["ollama_ps"] == [f"{MODEL_REF}:latest"],
+        "model_api_ollama_chat_answered": api["ollama_chat_status"] == 200 and bool(api["ollama_chat_text"].strip()) and api["ollama_chat_done"],
+        "model_api_ollama_streamed_chat_in_lines": api["ollama_stream_status"] == 200
+        and api["ollama_stream_pieces"] > 1
+        and api["ollama_stream_closings"] == [api["ollama_stream_lines"] - 1]
+        and api["ollama_stream_errors"] == 0,
+        "model_api_ollama_generate_answered": api["ollama_generate_status"] == 200 and bool(api["ollama_generate_text"].strip()),
         "unload_stops_engine_and_frees_port": unloaded["status"] == "ENGINE_MODEL_UNLOADED" and second_gone and port_free,
         "unload_removes_key_file_and_registry_row": not key_file.exists() and left_registered == [],
     }
@@ -273,14 +304,15 @@ def certify(work: Path, *, engine_archive: Path | None, model_file: Path | None)
             "non_loopback_address_checked": other is not None,
             "reachable_on_non_loopback_address": reachable_elsewhere,
             "engine_restarted": second_pid not in (None, first_pid),
-            "model_api": {key: api[key] for key in ("health", "without_key", "wrong_key", "chat_status", "stream_status", "stream_pieces", "completion_status", "after_revoke")},
+            "model_api": {key: api[key] for key in ("health", "without_key", "wrong_key", "chat_status", "stream_status", "stream_pieces", "completion_status", "after_revoke")}
+            | {key: value for key, value in api.items() if key.startswith("ollama_") and not key.endswith("_text")},
         },
         "invariants": invariants,
         "limitations": [
             "The test model has 260 thousand parameters; answer quality and citation behaviour are not assessed.",
             "Answers are requested without sources because the test model cannot follow citation instructions.",
             "CPU only, Linux x86-64 only. Metal on Apple Silicon, the packaged macOS app and Windows are not exercised.",
-            "The model API is exercised for chat (plain and streamed) and text completion only; tool calls, structured output and embeddings through it are covered by the scripted-engine tests.",
+            "The model API is exercised for chat (plain and streamed) and text completion in the OpenAI format, and for chat (plain and streamed), generate, the model list and the loaded-model list in the Ollama format; tool calls, structured output, embeddings, copy and delete through it are covered by the scripted-engine tests.",
             "Tool calls, embeddings, vision input, memory-fit refusal with a large model and keep-alive expiry are not exercised here; the scripted-engine tests cover their control flow.",
             "The packaged macOS app is checked separately (scripts/verify_macos_app.py); the model API has not been run there.",
         ],

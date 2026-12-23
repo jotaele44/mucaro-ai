@@ -1123,6 +1123,83 @@ async function modelStoreScenario(browser, base, viewport, profile) {
   });
 }
 
+// SD-016: the model API panel in Settings. Making and revoking a key go through the real service (no network is
+// involved). Switching it on is answered by this harness, so no run opens a second listener or competes for a port:
+// the refusal when the port is taken, then the addresses shown once it is on.
+async function modelApiScenario(browser, base, viewport, profile) {
+  await guarded("model API panel (SD-016)", viewport, async () => {
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    const keyName = `qa editor ${viewport}`;
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+      const panel = page.getByTestId("model-api-panel");
+      await panel.waitFor();
+      const toggle = page.getByTestId("model-api-switch");
+      await toggle.waitFor();
+      const stateText = page.getByTestId("model-api-state");
+      check("Settings has a model API panel that is off (SD-016)", viewport, !(await toggle.isChecked()) && /^Off\./.test(await stateText.innerText()), await stateText.innerText());
+      check("no address is shown while it is off (SD-016)", viewport, (await page.getByTestId("model-api-addresses").count()) === 0);
+
+      const make = panel.getByRole("button", { name: "Make key", exact: true });
+      check("Make key is disabled until a name is typed (SD-016)", viewport, await make.isDisabled());
+      await page.getByTestId("model-api-key-name").fill(keyName);
+      await make.click();
+      const shown = await appears(page.getByTestId("model-api-new-key-value"));
+      const key = shown ? (await page.getByTestId("model-api-new-key-value").innerText()).trim() : "";
+      const row = page.getByTestId("model-api-keys").locator("li", { hasText: keyName });
+      check("a new key is shown once, in full, and listed by name (SD-016)", viewport, /^mk-[a-f0-9]{12}-[A-Za-z0-9_-]{43}$/.test(key) && (await appears(row)), key.slice(0, 16));
+      check("the key list never holds the key itself (SD-016)", viewport, key.length > 0 && !(await page.getByTestId("model-api-keys").innerText()).includes(key.slice(16)));
+      await page.getByTestId("model-api-new-key").scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-api-new-key");
+      await panel.getByRole("button", { name: "I have copied it", exact: true }).click();
+      check("the key is gone from the page once dismissed (SD-016)", viewport, key.length > 0 && !(await panel.innerText()).includes(key));
+
+      const real = await (await page.request.get("/model-api")).json();
+      const port = real.port;
+      let puts = 0;
+      await page.route(/\/model-api$/, (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        puts += 1;
+        if (puts === 1) {
+          return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: { status: "ERROR_MODEL_API_PORT_UNAVAILABLE", detail: "in use" } }) });
+        }
+        const address = `http://127.0.0.1:${port}`;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...real, status: "MODEL_API_LISTENING", listening: true, enabled: true, address, openai_base_url: `${address}/v1`, ollama_base_url: address, error: null }),
+        });
+      });
+      await toggle.click();
+      const refused = await appears(page.getByTestId("model-api-error"));
+      check("a port that is taken is refused with a plain sentence and the switch stays off (SD-016)", viewport,
+        refused && /already using that port/.test(await page.getByTestId("model-api-error").innerText()) && !(await toggle.isChecked()));
+      await toggle.click();
+      const addresses = page.getByTestId("model-api-addresses");
+      const on = await appears(addresses);
+      const listed = on ? await addresses.innerText() : "";
+      check("once on, both addresses are shown (SD-016)", viewport,
+        on && listed.includes(`http://127.0.0.1:${port}/v1`) && /Ollama address/.test(listed) && (await toggle.isChecked()) && /^On\./.test(await stateText.innerText()), listed);
+      await panel.scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-api-on");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check("the model API panel does not overflow the page sideways (SD-016)", viewport, overflow <= 0, `overflow ${overflow}px`);
+
+      await panel.getByRole("button", { name: `Revoke ${keyName}`, exact: true }).click();
+      await page.getByRole("button", { name: "Revoke", exact: true }).click();
+      await row.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+      const after = await (await page.request.get("/model-api")).json();
+      check("a revoked key leaves the list (SD-016)", viewport, (await row.count()) === 0 && !after.keys.some((item) => item.name === keyName));
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 // TGT-003 / TGT-002: the GIS, OCR / page review, Code and Artifacts workspaces. Each request goes through the tool
 // gate in the UI (Allow binds to the argument digest, then an explicit Run) and the result is drawn as a purpose-built
 // view, not raw JSON. Inputs are local: a USGS GeoJSON fixture, a generated PNG and a throwaway git repository.
@@ -2280,6 +2357,8 @@ try {
     await deviceOfflineScenario(browser, base, "offline-iphone", iphoneProfile());
     await modelStoreScenario(browser, base, "models-desktop", desktopProfile());
     await modelStoreScenario(browser, base, "models-iphone", iphoneProfile());
+    await modelApiScenario(browser, base, "model-api-desktop", desktopProfile());
+    await modelApiScenario(browser, base, "model-api-iphone", iphoneProfile());
     const headers = (await fetch(`${base}/`)).headers;
     check("security headers served with the UI", "desktop", headers.get("x-frame-options") === "DENY" && (headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"));
   }
