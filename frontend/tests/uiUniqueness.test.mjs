@@ -45,3 +45,14 @@ test("per-message actions have one definition", () => {
   assert.deepEqual(where(/speechSynthesis\.speak\(/), [home], "speech is started from one place");
   assert.equal(count(/export function MessageActions\b/), 1);
 });
+
+test("navigation overlay breakpoint has matching state and layout contracts", () => {
+  const state = readFileSync(path.join(SRC, "sidebarState.js"), "utf-8");
+  const css = readFileSync(path.join(SRC, "styles.css"), "utf-8");
+  const query = state.match(/const MOBILE_QUERY = "(\(max-width: [^"]+\))";/)?.[1];
+  assert.ok(query, "sidebar mobile query must be explicit");
+  const rule = css.indexOf(`@media ${query} {`);
+  assert.ok(rule >= 0, "the same mobile query must own responsive layout");
+  const close = css.indexOf(".sidebar-close", rule);
+  assert.ok(close > rule && close < css.indexOf("@media", rule + 1), "close navigation must be visible in the mobile layout");
+});

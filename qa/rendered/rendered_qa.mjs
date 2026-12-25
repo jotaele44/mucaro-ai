@@ -1,7 +1,7 @@
 // Rendered UI QA (MATRIX-015, MOB F01-F20): drives the real built UI against a real local
 // backend at desktop and iPhone widths, saves screenshots, runs axe, and writes a receipt.
 // Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--only-new] [--scenarios a,b]
-// --only-new runs just the resilience, streams, gate, lan, clipboard, activation and share scenarios; --scenarios picks some of them
+// --only-new runs the resilience, streams, gate, lan, clipboard, activation and share scenarios; --scenarios can also pick sidebar-boundary or entry-mobile
 // (development aids: their receipts are marked partial).
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, webkit, devices } from "playwright";
@@ -593,6 +593,48 @@ async function scenario(browser, base, viewport, contextOptions) {
   return axeRuns;
 }
 
+// The mobile state and the CSS layout must switch on the same pixel boundary.
+async function sidebarBoundaryScenario(browser, base) {
+  for (const width of [760, 761, 767, 768]) {
+    const viewport = `sidebar-${width}`;
+    const context = await browser.newContext({ baseURL: base, viewport: { width, height: 852 } });
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      await page.getByRole("heading", { name: "What should Mucaro work on?" }).waitFor();
+      const sidebar = page.locator("nav.sidebar");
+      const mobile = width < 768;
+      if (mobile) await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.waitForFunction(() => {
+        const panel = document.querySelector("nav.sidebar");
+        const style = getComputedStyle(panel);
+        return panel.dataset.open === "true" && style.opacity === "1" && style.transform === "none";
+      });
+      const opened = await page.evaluate(() => {
+        const nav = document.querySelector("nav.sidebar");
+        const rect = nav.getBoundingClientRect();
+        const main = document.querySelector("main");
+        const close = document.querySelector(".sidebar-close");
+        return { width: rect.width, left: rect.left, viewport: innerWidth, mainInert: main.inert, mainLeft: main.getBoundingClientRect().left, closeVisible: getComputedStyle(close).display !== "none" && close.getBoundingClientRect().height > 0 };
+      });
+      check("sidebar layout agrees with state breakpoint", viewport, mobile
+        ? opened.width === opened.viewport && opened.left === 0 && opened.mainInert && opened.mainLeft === 0 && opened.closeVisible
+        : opened.width < opened.viewport && !opened.mainInert && opened.mainLeft > 0 && !opened.closeVisible,
+      JSON.stringify(opened));
+      await shot(page, viewport, "sidebar-open");
+      if (mobile) {
+        await sidebar.getByRole("button", { name: "Close navigation" }).click();
+        check("mobile close immediately removes navigation from interaction", viewport, await sidebar.evaluate((node) => node.inert && node.dataset.open === "false"));
+        await sidebar.waitFor({ state: "hidden" });
+        check("mobile close restores content and focus", viewport, await page.evaluate(() => !document.querySelector("main").inert && document.activeElement?.getAttribute("aria-label") === "Open navigation"));
+        await shot(page, viewport, "sidebar-closed");
+      }
+    } finally {
+      await context.close();
+    }
+  }
+}
+
 async function executionEntryScenario(browser, base, viewport, contextOptions, mode = "GOAL", activation = "double") {
   const mobileEntry = Number(contextOptions?.viewport?.width || 0) < 700;
   const title = `Execution entry QA ${mode} ${viewport}`;
@@ -642,15 +684,31 @@ async function executionEntryScenario(browser, base, viewport, contextOptions, m
     await page.getByRole("list", { name: "Conversations" }).getByRole("button", { name: new RegExp(title) }).click();
     const card = page.locator(".execution-entry-card");
     await card.getByRole("heading", { name: `qa-${mode.toLowerCase()}-${viewport}` }).waitFor();
+    // Selecting a conversation closes the mobile navigation. It immediately loses
+    // interaction, and the scan below observes the settled card, not the exit frame.
+    if (mobileEntry) {
+      const sidebar = page.locator("nav.sidebar");
+      check("closed mobile navigation is inert during exit", viewport, await sidebar.evaluate((node) => node.inert && node.dataset.open === "false"));
+      await sidebar.waitFor({ state: "hidden" });
+    }
 
     const primary = card.getByRole("button", { name: primaryEnglish });
     const secondary = card.getByRole("button", { name: secondaryEnglish });
     check("entry candidate renders exactly two pre-execution actions", viewport, (await card.getByRole("button").count()) === 2 && await secondary.isEnabled());
     check("N19 not-ready primary action is natively disabled", viewport, await primary.isDisabled());
-    await primary.evaluate((node) => node.focus());
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(250);
-    check("N19 keyboard activation of a disabled primary sends no decision", viewport, decisionPosts === 0, `decision POSTs=${decisionPosts}`);
+    // A disabled native button cannot receive keyboard focus. Pressing Enter after
+    // focus() on it instead activates the previously focused control (the mobile
+    // navigation toggle); prove the disabled target itself is unreachable.
+    await secondary.focus();
+    const disabledCannotFocus = await primary.evaluate((node) => {
+      const prior = document.activeElement;
+      node.focus();
+      return document.activeElement === prior && document.activeElement !== node;
+    });
+    await page.keyboard.press("Tab");
+    const skippedDisabled = await primary.evaluate((node) => document.activeElement !== node);
+    await primary.evaluate((node) => node.click());
+    check("N19 disabled primary is skipped by keyboard and sends no decision", viewport, disabledCannotFocus && skippedDisabled && decisionPosts === 0, `cannotFocus=${disabledCannotFocus}, skippedDisabled=${skippedDisabled}, decision POSTs=${decisionPosts}`);
 
     const describedBy = await primary.getAttribute("aria-describedby");
     const announcement = describedBy ? page.locator(`#${describedBy}`) : null;
@@ -2344,6 +2402,7 @@ try {
       "PLAN",
       "keyboard",
     )));
+    await sidebarBoundaryScenario(browser, base);
     const entryPhone = devices["iPhone 13"];
     axeResults.push(...(await executionEntryScenario(browser, base, "entry-393", { ...entryPhone, viewport: { width: 393, height: 852 } })));
     axeResults.push(...(await executionEntryScenario(browser, base, "entry-430", { ...entryPhone, viewport: { width: 430, height: 932 } })));
@@ -2361,6 +2420,12 @@ try {
     await modelApiScenario(browser, base, "model-api-iphone", iphoneProfile());
     const headers = (await fetch(`${base}/`)).headers;
     check("security headers served with the UI", "desktop", headers.get("x-frame-options") === "DENY" && (headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"));
+  }
+  if (scenarioFilter.includes("sidebar-boundary")) await sidebarBoundaryScenario(browser, base);
+  if (scenarioFilter.includes("entry-mobile")) {
+    const entryPhone = devices["iPhone 13"];
+    axeResults.push(...(await executionEntryScenario(browser, base, "entry-393", { ...entryPhone, viewport: { width: 393, height: 852 } })));
+    axeResults.push(...(await executionEntryScenario(browser, base, "entry-430", { ...entryPhone, viewport: { width: 430, height: 932 } })));
   }
   if (wantScenario("resilience")) await resilienceScenario(browser, base);
   if (wantScenario("streams")) await streamScenario(browser, base, port);

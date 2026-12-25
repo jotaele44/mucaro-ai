@@ -1520,7 +1520,8 @@ details summary {
 
 /* ---------- phone widths (F01) ---------- */
 
-@media (max-width: 760px) {
+/* Keep this boundary identical to sidebarState.js MOBILE_QUERY. */
+@media (max-width: 767.98px) {
   /* Below 768px the panel is a full-screen overlay (closed by default). */
   .app,
   .app[data-sidebar="open"] {
