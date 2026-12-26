@@ -226,3 +226,31 @@ A design document or passing unit test alone does not certify the complete agent
 5. Record unresolved gaps and recommend the smallest isolated follow-up experiments.
 
 **GEN0 status:** architecture established at source-design level; initial capability audit in progress; no runtime implementation, model change, schema change, or production promotion authorized.
+
+
+## 10. Initial source-to-test mapping
+
+The following test files were inspected at the pinned baseline. This is a source inventory only; none of these test suites was executed during this remote GitHub audit.
+
+| Capability | Existing test surface | Coverage observed in test names/source |
+|---|---|---|
+| Agent tool proposals | `backend/tests/test_agent_loop.py` | approval and denial; local read-only Auto policy; remote approval; plan mode; malformed/unknown tool rejection; untrusted tool-output fencing; step budget; scoped memory; agent trace |
+| Run lifecycle | `backend/tests/test_work_runs.py` | ordered event stream; persisted turns; idempotency; plan/ask/auto semantics; explicit retry; stop/cancel; FIFO queue; restart recovery; event replay |
+| Durable checkpoints | `backend/tests/test_agent_checkpoints.py` | valid state transitions; crash/resume; stale-sequence conflicts; concurrent resumers; idempotent completion; contradictions and adjudication; corrupt payload rejection |
+| Task dependency DAG | `backend/tests/test_agent_task_dag.py` | deterministic graph construction; invalid graph rejection; dependency unlocking; downstream blocking after failure; definition hash; checkpoint ownership |
+| Hybrid model routing | `backend/tests/test_model_routing_policy.py` | safe offline default; explicit live permission; no silent fallback; allowlist and conflicting-constraint rejection |
+| Memory selection | `backend/tests/test_memory_policy.py` | disabled-item exclusion; duplicate removal; kind and size bounds; no silent truncation |
+| Subagent isolation | `backend/tests/test_subagents.py` | delegated task approval; child tool approvals; bounded delegation; parent context isolation; cancellation and result provenance |
+| Retrieval quality | `scripts/evaluate_retrieval.py` and retrieval fixtures | deterministic retrieval strategy comparison and reported retrieval/citation metrics |
+
+### Initial audit conclusions
+
+- **Do not replace the current orchestration with LangGraph in GEN0.** Múcaro already has a persistent work-run state machine, a separately versioned checkpoint contract, a task DAG, pause/resume behavior, and explicit approval handling. A new framework would duplicate state and authority unless a specific unmet requirement is demonstrated.
+- **Do not add Pydantic AI as a second agent runtime.** First compare its typed interface benefits with the existing JSON-schema validation, provider router and shared contract registry. A narrow adapter may be considered only if it removes a measured gap without taking over persistence or authorization.
+- **Do not assume Promptfoo or Phoenix is required.** The repository already has pytest-based agent/security regressions, CLI evaluations, retrieval certification, run events and answer traces. Determine whether external evaluation/observability adds distinct coverage before introducing dependencies or services.
+- **DSPy is the most plausible isolated experiment for prompt optimization**, but only after the six transcript cases are expanded, expected outcomes are adjudicated, and a conversation-level held-out set is frozen. Optimization must not train against the held-out cases.
+- **The largest identified evaluation gap is comparative assistant behavior quality**, not absence of agent plumbing. Existing retrieval and authorization tests do not prove that the selected model gives useful, concise, non-repetitive, bilingual answers or creates relevant plans.
+- **The Intel performance evidence is unresolved.** The transcript reports SmolLM3 3B results on the Intel Mac, but the measurements are not reproducible from the transcript. The release declaration's official baseline is Apple Silicon. Keep Intel engineering qualification distinct.
+- **The 2m11 response must not be attributed to model weights alone.** The transcript also shows separate QA model-store profiles and routing/readiness problems. Measure model generation, queueing, engine lifecycle, context construction and app orchestration independently.
+
+No runtime tests, native Mac actions, model downloads, model replacement, SQLite migration, application changes, or production promotion occurred in this audit.
