@@ -254,3 +254,112 @@ The following test files were inspected at the pinned baseline. This is a source
 - **The 2m11 response must not be attributed to model weights alone.** The transcript also shows separate QA model-store profiles and routing/readiness problems. Measure model generation, queueing, engine lifecycle, context construction and app orchestration independently.
 
 No runtime tests, native Mac actions, model downloads, model replacement, SQLite migration, application changes, or production promotion occurred in this audit.
+
+
+## 11. Recovered prior certification evidence
+
+### TGT-008 — local live-model path
+
+Recovered the actual GitHub Actions run and downloaded its artifact:
+
+- Workflow run: `48423367338`; job `certify` completed successfully.
+- Run head: `6041320748f0d65f92556226bd64cfe58a9b0913`.
+- Artifact ID: `16342294242`; artifact name `tgt008-local-model-6041320748f0d65f92556226bd64cfe58a9b0913`.
+- Artifact ZIP: 3,561 bytes; SHA-256 `ee65cc63ca3a1a68845aec1adef6e4ee4bda97ca515d1bf71db423ebb481e811`, matching GitHub's artifact digest.
+- Embedded receipt: `TGT008_LOCAL_LIVE_CERT_OK`, 6/6 cases, 0 failures.
+- Receipt's embedded SHA-256 `44a33ecf2f48bd2c7d023223ffbffeae0b030fef93afb29454eda72cd5bd9683` was independently recomputed using the certifier's exact digest algorithm and matched.
+- Model: Qwen2.5-3B-Instruct Q4_K_M, 2,104,932,768 bytes, model-file SHA-256 `626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d`.
+- Server: llama.cpp 1.1.0 build 12774; Apple M1 virtual macOS 15.8.2, arm64, 7,516,192,768 bytes memory, 3 logical CPUs.
+- Cases: provider readiness; grounded local answer and private-source exclusion; streaming; no-source handling; tool proposal approval gate; no non-loopback network attempts.
+- Grounded answer: 7,845 ms, 180 input tokens, 40 output tokens, 5.1 output tokens/s. Streaming: 38 live deltas. Agent proposal: `source_library.status`, run remained `AWAITING_APPROVAL`. Network guard: zero non-loopback attempts across seven model-server requests.
+
+**Adjudication:** TGT-008 is a verified historical local-path receipt at its exact head and environment. It is not a quality benchmark, does not certify the Intel host, and does not demonstrate a useful-size model on the declared 16 GB baseline.
+
+### TGT-009 — live remote-provider path
+
+Recovered the source receipt and certifier at their exact historical head:
+
+- Commit: `9e8659bb22b35876e0fbb5e23b128d0f8b977fc6`.
+- Receipt: `_architecture/release/evidence/tgt009_live_9e8659bb22b3.json`.
+- Receipt status: `TGT009_LIVE_CERT_OK`, 5/5 cases, 0 failures; worktree recorded clean.
+- Executed 2026-11-17.
+- Provider/model: Anthropic / `claude-sonnet-5`.
+- Four refusal cases (live mode off, no per-request permission, missing key, offline-only chat) transmitted zero requests.
+- One permitted live answer took 1,452 ms, used 251 input and 55 output tokens, returned `CITATION_OK`, and transmitted exactly the selected retrieved chunk. The unselected private marker and API key were absent from the request body.
+- The receipt explicitly limits its claim to one live request from a cloud development container, not packaged-app operation or quality at scale.
+
+The source certifier computes its embedded receipt digest as SHA-256 of `json.dumps(receipt, sort_keys=True)` before adding the `receipt_sha256` field. The source receipt and its declared digest were recovered; no API key or secret was retrieved.
+
+### TGT-010, MATRIX-012 and INV-004 — routing and remote contracts
+
+The acceptance ledger and release DAG both record these requirements as PASS at the historical release baseline. N13 (Model routing and local AI) is PASS with dependencies N03 and N05 recorded.
+
+MATRIX-012 is a categorical constraint/eligibility matrix, not a comparative model-quality or latency benchmark. Its eight named scenarios are: local-only; remote allowed; remote forbidden; unavailable local provider; unavailable remote provider; modality mismatch; insufficient context; and system offline. Existing regression tests cover the associated fail-closed behavior, including conflicting constraints and no silent substitution.
+
+INV-004 tests remote prompt fencing and answer-contract parity: only retrieved content is transmitted, unselected private content is excluded, and remote answers are subject to the same citation/answer-trace checks as local answers. TGT-009 provides one live Anthropic sample; the OpenAI-compatible remote path is exercised against a protocol-faithful fake server, not a live hosted endpoint.
+
+**Adjudication:** the routing and privacy-control implementation has meaningful existing evidence. The prior PASS states are retained as historical receipts, not newly re-certified on the GEN0 branch.
+
+## 12. Expanded source-to-test inventory
+
+The initial source-to-test audit now identifies the following test-function counts at the pinned baseline. These are static counts of declared test functions, not executed test totals:
+
+| Test file | Declared test functions |
+|---|---:|
+| `backend/tests/test_agent_loop.py` | 18 |
+| `backend/tests/test_work_runs.py` | 35 |
+| `backend/tests/test_agent_checkpoints.py` | 18 |
+| `backend/tests/test_agent_task_dag.py` | 9 |
+| `backend/tests/test_tools.py` | 20 |
+| `backend/tests/test_subagents.py` | 10 |
+| `backend/tests/test_local_model.py` | 22 |
+| `backend/tests/test_remote_contracts.py` | 3 |
+| `backend/tests/test_model_permission.py` | 6 |
+| **Total** | **141** |
+
+Notable existing negative/edge coverage includes:
+- plan mode executes nothing;
+- remote model without consent receives no agent turn;
+- malformed tool arguments and unknown tools are refused;
+- tool output is fenced as untrusted data;
+- failed action retries target only the failed action and require fresh approval in Ask mode;
+- stop/cancel interrupts pending or in-flight work;
+- restart interrupts running work and resumes waiting work;
+- concurrent checkpoint resumers are serialized;
+- stale checkpoint sequence loses with conflict;
+- terminal checkpoints and invalid task-DAG transitions fail closed;
+- subagents cannot recursively delegate and are bounded to three per parent message;
+- subagent tool proposals remain approval-gated, and child context is isolated;
+- disabled memory is excluded and memory is bounded/deduplicated;
+- offline and no-consent routes block remote providers before transport.
+
+**Execution limitation:** the GitHub connector exposed source files, receipts, workflow job summaries and artifact bytes, but this audit did not execute pytest against a local checkout or a new CI run. The 141 count must not be described as 141 passing tests.
+
+## 13. Expanded transcript benchmark
+
+The transcript case index now contains 11 cases. The source file remains unchanged and is referenced by its original SHA-256. The cases remain evaluation candidates, not ground truth or training examples.
+
+Additional cases capture:
+- source-only mock answerer versus actual conversational model identity;
+- next-vector panel appearing on ordinary conversation;
+- project-specific continuation instructions contaminating an unrelated identity response;
+- model-store identity scoped to the exact QA build/profile;
+- English/Spanish parity claims requiring exact prompts and human adjudication.
+
+The transcript explicitly documents a separate empty QA model store, the previously qualified SmolLM3 weights existing in another profile, the `ENGINE_STORE_HAS_NO_MODELS` failure, and the subsequent restoration to two QA builds without another download or chat migration. This is an application packaging/profile issue until proven otherwise, not evidence that the model weights disappeared.
+
+The 2m11 observation and the earlier 8-second / 28–36-second claims remain incomparable. No prompt, model file hash, engine hash, decoding settings, context length, cold/warm state, or repeated sample set ties those observations into a valid before/after experiment.
+
+## 14. Initial GEN0 audit verdict
+
+- **TGT-008:** historical live local execution PASS; receipt and artifact integrity verified.
+- **TGT-009:** historical live remote execution PASS; source receipt recovered; one-request scope only.
+- **TGT-010:** historical model-routing contract PASS.
+- **MATRIX-012:** historical eight-scenario routing eligibility matrix PASS; not a model-quality benchmark.
+- **INV-004:** historical remote content-fencing and answer-contract evidence PASS.
+- **Agent governance:** extensive source/test coverage exists; execution of the suites on this branch remains OPEN.
+- **Transcript benchmark:** 11 cases curated; no cases executed or human-adjudicated yet.
+- **Intel performance:** OPEN; no reproducible native benchmark was executed.
+- **Framework decision:** retain the established runtime; evaluate DSPy only as an isolated post-baseline optimization experiment. Do not introduce eve, LangGraph, or a second orchestration runtime into this established application.
+
+No runtime files, existing model assets, SQLite database, schema, or previous certification receipts were modified.
