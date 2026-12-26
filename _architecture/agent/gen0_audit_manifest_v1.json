@@ -21,8 +21,8 @@
   },
   "transcript_case_index": {
     "path": "backend/tests/fixtures/agent_gen0/transcript_case_index_v1.json",
-    "cases": 6,
-    "status": "CURATED_INITIAL_CASE_INDEX_NOT_YET_EXECUTED"
+    "cases": 11,
+    "status": "CURATED_11_CASES_NOT_EXECUTED_NOT_TRAINING_DATA"
   },
   "preservation": {
     "application": "UNCHANGED",
@@ -47,11 +47,12 @@
     "answer_trace_validation": "PRESENT"
   },
   "existing_evaluation": {
-    "tgt008_local_live": "RECEIPT_REPORTED_PASS_WITH_LIMITATIONS",
-    "tgt009_remote": "REPORTED_IN_RELEASE_ARCHITECTURE_REQUIRES_RECEIPT_REVIEW",
-    "tgt010_model_routing": "REPORTED_IN_RELEASE_ARCHITECTURE_REQUIRES_RECEIPT_REVIEW",
-    "matrix012_model_routing_benchmark": "REPORTED_IN_RELEASE_ARCHITECTURE_REQUIRES_RECEIPT_REVIEW",
-    "transcript_smollm3_results": "HISTORICAL_OBSERVATIONS_NOT_CONTROLLED_BENCHMARK"
+    "tgt008_local_live": "HISTORICAL_PASS_RECEIPT_AND_ARTIFACT_SHA_VERIFIED",
+    "tgt009_remote": "HISTORICAL_PASS_RECEIPT_RECOVERED_SINGLE_LIVE_REQUEST",
+    "tgt010_model_routing": "HISTORICAL_PASS_LEDGER_AND_TEST_MAPPING",
+    "matrix012_model_routing_benchmark": "HISTORICAL_PASS_EIGHT_SCENARIO_ELIGIBILITY_MATRIX_NOT_PERFORMANCE_OR_QUALITY_BENCHMARK",
+    "inv004_remote_contracts": "HISTORICAL_PASS_TEST_MAPPING_AND_TGT009_LIVE_EVIDENCE",
+    "transcript_smollm3_results": "11_CASES_CURATED_HISTORICAL_OBSERVATIONS_NOT_CONTROLLED_BENCHMARK"
   },
   "work_packages": [
     "AGENT_LIFECYCLE_AND_ORCHESTRATION",
@@ -64,20 +65,22 @@
   ],
   "gates": {
     "G01_SOURCE": "PASS",
-    "G02_INVENTORY": "OPEN",
-    "G03_PRESERVATION": "OPEN_PENDING_FULL_AUDIT",
-    "G04_GOVERNANCE": "OPEN",
-    "G05_HYBRID_PRIVACY": "OPEN",
-    "G06_EVALUATION": "OPEN",
-    "G07_PERFORMANCE": "OPEN",
-    "G08_FRAMEWORK": "OPEN",
+    "G02_INVENTORY": "PARTIAL_CORE_AGENT_SURFACES_MAPPED_141_DECLARED_TEST_FUNCTIONS_COMPLETE_REVIEW_OPEN",
+    "G03_PRESERVATION": "PASS_DOCS_ONLY_BRANCH_DIFF_SCHEMA_V5_UNCHANGED_PRIOR_RECEIPTS_PRESERVED",
+    "G04_GOVERNANCE": "EXISTING_NEGATIVE_TESTS_AND_RECEIPTS_MAPPED_EXECUTION_ON_GEN0_OPEN",
+    "G05_HYBRID_PRIVACY": "HISTORICAL_TGT008_TGT009_AND_INV004_EVIDENCE_PASS_PACKAGED_APP_AND_INTEL_HOST_REPLAY_OPEN",
+    "G06_EVALUATION": "11_CASES_CURATED_EXPECTED_OUTCOMES_AND_HELDOUT_ADJUDICATION_OPEN",
+    "G07_PERFORMANCE": "OPEN_NO_REPRODUCIBLE_INTEL_BENCHMARK",
+    "G08_FRAMEWORK": "EXISTING_RUNTIME_RETAINED_DSPY_ISOLATED_EXPERIMENT_DEFERRED",
     "G09_RELEASE": "WITHHELD"
   },
   "limitations": [
-    "Source-level inspection is not native runtime verification.",
-    "The recorded TGT-008 test demonstrates one local end-to-end path, not comparative answer quality.",
+    "Source-level inspection and historical receipts do not replace execution of the affected suites on the GEN0 branch.",
+    "TGT-008 artifact ZIP digest and embedded receipt digest were independently verified; its local live path is one model on one virtual Apple Silicon host.",
+    "TGT-009 is one live Anthropic request from a cloud development container, not packaged-app operation or quality at scale.",
+    "MATRIX-012 is an eight-scenario provider eligibility matrix, not a model quality or latency benchmark.",
     "Apple Silicon release qualification does not establish Intel Mac compatibility.",
-    "The six transcript cases are initial curation, not an adjudicated or executed benchmark."
+    "The eleven transcript cases are curated but not executed, human-adjudicated, or split into a held-out evaluation set."
   ],
   "prohibitions": [
     "NO_MODEL_REPLACEMENT",
@@ -86,5 +89,78 @@
     "NO_APPLICATION_RUNTIME_CHANGE",
     "NO_UNAPPROVED_TOOL_EXECUTION",
     "NO_PRODUCTION_PROMOTION"
-  ]
+  ],
+  "source_to_test_inventory": {
+    "status": "PARTIAL_SOURCE_AND_TEST_MAPPING_COMPLETE_FOR_CORE_AGENT_SURFACES",
+    "declared_test_functions": 141,
+    "execution": "NOT_RUN_DURING_THIS_REMOTE_GITHUB_AUDIT",
+    "suites": {
+      "backend/tests/test_agent_loop.py": 18,
+      "backend/tests/test_work_runs.py": 35,
+      "backend/tests/test_agent_checkpoints.py": 18,
+      "backend/tests/test_agent_task_dag.py": 9,
+      "backend/tests/test_tools.py": 20,
+      "backend/tests/test_subagents.py": 10,
+      "backend/tests/test_local_model.py": 22,
+      "backend/tests/test_remote_contracts.py": 3,
+      "backend/tests/test_model_permission.py": 6
+    }
+  },
+  "recovered_certifications": {
+    "TGT008": {
+      "status": "TGT008_LOCAL_LIVE_CERT_OK",
+      "run_id": 48423367338,
+      "run_head": "6041320748f0d65f92556226bd64cfe58a9b0913",
+      "artifact_id": 16342294242,
+      "artifact_bytes": 3561,
+      "artifact_sha256": "ee65cc63ca3a1a68845aec1adef6e4ee4bda97ca515d1bf71db423ebb481e811",
+      "receipt_sha256": "44a33ecf2f48bd2c7d023223ffbffeae0b030fef93afb29454eda72cd5bd9683",
+      "receipt_sha256_recomputed": true,
+      "cases": 6,
+      "passed": 6,
+      "failed": 0,
+      "model": "Qwen2.5-3B-Instruct Q4_K_M",
+      "model_sha256": "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
+      "host": "GitHub-hosted Apple M1 virtual macOS 15.8.2 arm64; 7.0 GiB RAM; 3 CPUs",
+      "limits": [
+        "One model/one virtual Apple Silicon host",
+        "Not comparative model quality",
+        "Not Intel Mac qualification",
+        "Below declared 16 GB release baseline"
+      ]
+    },
+    "TGT009": {
+      "status": "TGT009_LIVE_CERT_OK",
+      "source_commit": "9e8659bb22b35876e0fbb5e23b128d0f8b977fc6",
+      "executed_utc": "2026-11-17T13:48:42Z",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5",
+      "cases": 5,
+      "passed": 5,
+      "failed": 0,
+      "live_requests": 1,
+      "denied_requests": 4,
+      "live_elapsed_ms": 1452,
+      "input_tokens": 251,
+      "output_tokens": 55,
+      "limitations": [
+        "One live request only",
+        "Cloud development container, not packaged app",
+        "No CI secret configured"
+      ]
+    },
+    "TGT010": {
+      "status": "HISTORICAL_PASS",
+      "scope": "Declared capability/locality/context/modality/permission/offline model routing"
+    },
+    "MATRIX012": {
+      "status": "HISTORICAL_PASS",
+      "scenarios": 8,
+      "kind": "CATEGORICAL_PROVIDER_ELIGIBILITY_MATRIX_NOT_MODEL_QUALITY_BENCHMARK"
+    },
+    "INV004": {
+      "status": "HISTORICAL_PASS",
+      "scope": "Remote retrieved-content fencing and local/remote citation contract parity"
+    }
+  }
 }
