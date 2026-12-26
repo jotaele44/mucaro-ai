@@ -337,7 +337,7 @@ Notable existing negative/edge coverage includes:
 
 ## 13. Expanded transcript benchmark
 
-The transcript case index now contains 11 cases. The source file remains unchanged and is referenced by its original SHA-256. The cases remain evaluation candidates, not ground truth or training examples.
+The transcript case index now contains 12 cases. The source file remains unchanged and is referenced by its original SHA-256. The cases remain evaluation candidates, not ground truth or training examples.
 
 Additional cases capture:
 - source-only mock answerer versus actual conversational model identity;
@@ -365,4 +365,7 @@ The 2m11 observation and the earlier 8-second / 28–36-second claims remain inc
 No runtime files, existing model assets, SQLite database, schema, or previous certification receipts were modified.
 
 
-The reproducible evaluation protocol is now drafted at `docs/agent/GEN0_EVALUATION_PROTOCOL.md`. It defines conversation-group leakage control, a 60/20/20 split only after sufficient independent groups exist, a 60-scenario corpus target, blinded qualitative adjudication, hard governance invariants, MATRIX-012 replay, and a repeated Intel-host measurement procedure. The protocol is explicitly NOT FROZEN and NOT EXECUTED; the current 11-case index is insufficient to open a held-out test set.
+The reproducible evaluation protocol is now drafted at `docs/agent/GEN0_EVALUATION_PROTOCOL.md`. It defines conversation-group leakage control, a 60/20/20 split only after sufficient independent groups exist, a 60-scenario corpus target, blinded qualitative adjudication, hard governance invariants, MATRIX-012 replay, and a repeated Intel-host measurement procedure. The protocol is explicitly NOT FROZEN and NOT EXECUTED; the current 12-case index is insufficient to open a held-out test set.
+
+
+The transcript-derived memory case (TC-012) records the reported enabled-instruction inclusion, disabled-instruction exclusion, and restart persistence behavior. Existing memory-policy tests cover disabled-item exclusion, deduplication, kind filtering, item/character bounds and no silent truncation; the existing work-run tests also verify memory-use reporting and disabled-memory exclusion. This remains a historical claim pending exact receipt recovery and native replay.
