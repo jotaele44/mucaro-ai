@@ -14,7 +14,7 @@ Democratize access to Puerto Rico's collective knowledge through independent, tr
 
 Become a sovereign public intelligence platform for Puerto Rico: useful to citizens, educators, researchers, businesses and public institutions, with locally controlled intelligence, information access in Spanish and English, and interoperable services.
 
-This is a development ambition, not an official designation. Múcaro AI is an independent project, is not represented as a government agency or officially endorsed platform, and is not currently registered as a nonprofit. The project does not claim government affiliation, conservation partnerships, or charitable status.
+This is a development ambition, not an official designation. Múcaro AI is an independent project, is not represented as a government agency or officially endorsed platform. The project does not claim government affiliation, conservation partnerships, or charitable status.
 
 ## Public-service principles
 
