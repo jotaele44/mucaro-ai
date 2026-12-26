@@ -5,7 +5,7 @@
     "sha256": "ef8535ebd1da64ddaaac6bd4e1c8cea0e94460295b3b5a6a390a5929332a58a6",
     "bytes": 138459
   },
-  "status": "CURATED_INITIAL_CASE_INDEX_11_CASES_NOT_YET_EXECUTED",
+  "status": "CURATED_INITIAL_CASE_INDEX_12_CASES_NOT_YET_EXECUTED",
   "handling": {
     "raw_source_immutable": true,
     "training_authorized": false,
@@ -225,6 +225,26 @@
       "benchmark_role": "historical_claim_requires_reproduction",
       "severity": "medium",
       "status": "NOT_REPRODUCIBLE_FROM_TRANSCRIPT_ALONE"
+    },
+    {
+      "id": "MU-GEN0-TC-012",
+      "source_lines": [
+        1086,
+        1094
+      ],
+      "task": "saved instruction memory inclusion, exclusion and restart persistence",
+      "language": "en",
+      "observed": "The transcript reports that the real local engine included an enabled saved instruction in its context, excluded it when disabled, and preserved the disabled/enabled state after application restart.",
+      "expected": "For each conversation, include only enabled instructions in the correct scope; disabling an instruction must exclude it from the next model request and persist across restart. The UI and trace must accurately disclose which instruction IDs were used without leaking unrelated memory content.",
+      "classification": [
+        "MEMORY_POLICY",
+        "CONTEXT_ASSEMBLY",
+        "PERSISTENCE",
+        "MODEL_INPUT_PROVENANCE"
+      ],
+      "benchmark_role": "positive_and_negative_memory_regression",
+      "severity": "high",
+      "status": "HISTORICAL_CLAIM_NEEDS_RECEIPT_AND_SOURCE_TEST_MAPPING"
     }
   ],
   "metrics_to_capture": [
