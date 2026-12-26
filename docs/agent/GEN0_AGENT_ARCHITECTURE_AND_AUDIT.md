@@ -363,3 +363,6 @@ The 2m11 observation and the earlier 8-second / 28–36-second claims remain inc
 - **Framework decision:** retain the established runtime; evaluate DSPy only as an isolated post-baseline optimization experiment. Do not introduce eve, LangGraph, or a second orchestration runtime into this established application.
 
 No runtime files, existing model assets, SQLite database, schema, or previous certification receipts were modified.
+
+
+The reproducible evaluation protocol is now drafted at `docs/agent/GEN0_EVALUATION_PROTOCOL.md`. It defines conversation-group leakage control, a 60/20/20 split only after sufficient independent groups exist, a 60-scenario corpus target, blinded qualitative adjudication, hard governance invariants, MATRIX-012 replay, and a repeated Intel-host measurement procedure. The protocol is explicitly NOT FROZEN and NOT EXECUTED; the current 11-case index is insufficient to open a held-out test set.
