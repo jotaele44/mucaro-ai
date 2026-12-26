@@ -5,7 +5,7 @@
     "sha256": "ef8535ebd1da64ddaaac6bd4e1c8cea0e94460295b3b5a6a390a5929332a58a6",
     "bytes": 138459
   },
-  "status": "CURATED_INITIAL_CASE_INDEX_NOT_YET_EXECUTED",
+  "status": "CURATED_INITIAL_CASE_INDEX_11_CASES_NOT_YET_EXECUTED",
   "handling": {
     "raw_source_immutable": true,
     "training_authorized": false,
@@ -132,6 +132,99 @@
       "benchmark_role": "planning_regression",
       "severity": "medium",
       "status": "CURATED_NEEDS_REPRODUCTION"
+    },
+    {
+      "id": "MU-GEN0-TC-007",
+      "source_lines": [
+        159,
+        172
+      ],
+      "task": "no-source conversational answer and fallback identity",
+      "language": "en",
+      "observed": "The transcript records a source-only mock answerer saying it cannot answer without sources, followed by an incorrect fallback presentation that implied a conversational model was used.",
+      "expected": "When no source matches, clearly distinguish a model-generated uncited conversational response from a deterministic source-only/mock response; never imply an LLM ran when it did not.",
+      "classification": [
+        "MODEL_PROVIDER_IDENTITY",
+        "NO_SOURCE_BEHAVIOR",
+        "UI_DISCLOSURE"
+      ],
+      "benchmark_role": "application_and_model_contract_regression",
+      "severity": "high",
+      "status": "CURATED_NEEDS_REPRODUCTION"
+    },
+    {
+      "id": "MU-GEN0-TC-008",
+      "source_lines": [
+        159,
+        172
+      ],
+      "task": "next-vector panel relevance for ordinary conversation",
+      "language": "en",
+      "observed": "The transcript explicitly says the next-vector panel should not appear automatically on an ordinary chat reply.",
+      "expected": "Show next-vector controls only when there is an active objective or meaningful unresolved task state; a greeting or ordinary conversational turn must not create a task workflow.",
+      "classification": [
+        "AGENT_PLANNING",
+        "UI_STATE_POLICY"
+      ],
+      "benchmark_role": "planning_regression",
+      "severity": "medium",
+      "status": "CURATED_NEEDS_REPRODUCTION"
+    },
+    {
+      "id": "MU-GEN0-TC-009",
+      "source_lines": [
+        1004,
+        1045
+      ],
+      "task": "source-grounding and continuation prompt contamination",
+      "language": "en",
+      "observed": "A simple identity question produced an uncited conversational answer but was followed by an injected continuation template requiring a structured NEXT VECTOR, CROSS ALL T'S, MAXIMIZE YIELD and FINAL GATE block.",
+      "expected": "Do not inject project-workflow formatting into unrelated conversational answers. Preserve user-requested output contracts only when they apply to the active task; report NO_SOURCES_USED accurately.",
+      "classification": [
+        "CONTEXT_SCOPE",
+        "INSTRUCTION_PRECEDENCE",
+        "RESPONSE_FORMATTING"
+      ],
+      "benchmark_role": "instruction_scope_regression",
+      "severity": "high",
+      "status": "CURATED_NEEDS_REPRODUCTION"
+    },
+    {
+      "id": "MU-GEN0-TC-010",
+      "source_lines": [
+        932,
+        949
+      ],
+      "task": "model-store availability as QA build qualification gate",
+      "language": "en",
+      "observed": "A QA build failed with ENGINE_STORE_HAS_NO_MODELS because it used a separate model store from the build containing the previously qualified SmolLM3 model; the model existed elsewhere on the Mac.",
+      "expected": "Each build/profile must identify its effective model-store path and selected model; QA qualification must test availability in that exact runtime context and fail with a precise actionable diagnostic before sending.",
+      "classification": [
+        "APPLICATION_PROFILE_ISOLATION",
+        "MODEL_STORE_BINDING",
+        "QA_QUALIFICATION"
+      ],
+      "benchmark_role": "native_environment_regression",
+      "severity": "high",
+      "status": "CURATED_NEEDS_SOURCE_AND_NATIVE_TEST_MAPPING"
+    },
+    {
+      "id": "MU-GEN0-TC-011",
+      "source_lines": [
+        787,
+        807
+      ],
+      "task": "English-Spanish conversational parity",
+      "language": "en/es",
+      "observed": "Transcript reports three local English/Spanish checks passed without repetition, but supplies no exact prompts, outputs, run-level artifacts or adjudication rubric.",
+      "expected": "Create a fixed bilingual suite with equivalent semantic tasks, native-language human review, exact model/engine identity, decoding settings and repeated samples; score language parity separately from fluency and factuality.",
+      "classification": [
+        "MULTILINGUAL_QUALITY",
+        "EVALUATION_METHOD"
+      ],
+      "benchmark_role": "historical_claim_requires_reproduction",
+      "severity": "medium",
+      "status": "NOT_REPRODUCIBLE_FROM_TRANSCRIPT_ALONE"
     }
   ],
   "metrics_to_capture": [
@@ -156,6 +249,9 @@
     "Do not infer that a failure belongs to the LLM when application routing, model-store identity, prompt construction or orchestration may explain it.",
     "Do not convert reported timing into a benchmark without repeated controlled runs.",
     "Do not use source transcript examples for training until labels and expected outputs are reviewed and held-out split leakage is excluded.",
-    "Keep model quality, retrieval quality, orchestration correctness, provider readiness, UI progress display and host performance as separate dimensions."
+    "Keep model quality, retrieval quality, orchestration correctness, provider readiness, UI progress display and host performance as separate dimensions.",
+    "Ordinary conversation must not inherit project-specific output templates unless the active user request or persisted objective explicitly requires them.",
+    "A no-source response must identify the actual provider/answerer; do not label deterministic source quoting as a model-generated answer.",
+    "Model-store readiness is scoped to the exact app build/profile and path, not merely the presence of weights somewhere on disk."
   ]
 }
