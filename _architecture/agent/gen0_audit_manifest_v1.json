@@ -1,0 +1,85 @@
+{
+  "schema_version": "mucaro-agent-gen0-audit/1.0",
+  "project": "MU_LLM_UPGRADE",
+  "generation": "GEN0",
+  "state": "INITIAL_ARCHITECTURE_ESTABLISHED_CAPABILITY_AUDIT_IN_PROGRESS",
+  "autonomy": "CONTROLLED",
+  "deployment": "HYBRID_LOCAL_FIRST",
+  "repository": "jotaele44/mucaro-ai",
+  "branch": "audit/mu-llm-agent-gen0-20261226",
+  "baseline": {
+    "branch": "main",
+    "commit": "5dc1b06923521fa5047405ea2a8e1cce6f2e4ff3"
+  },
+  "source_transcript": {
+    "filename": "Pasted text(20261226-201850).txt",
+    "bytes": 138459,
+    "lines": 1219,
+    "words": 20345,
+    "sha256": "ef8535ebd1da64ddaaac6bd4e1c8cea0e94460295b3b5a6a390a5929332a58a6",
+    "classification": "SOURCE_EVIDENCE_NOT_TRAINING_DATA"
+  },
+  "preservation": {
+    "application": "UNCHANGED",
+    "existing_model": "UNCHANGED",
+    "sqlite_schema_version": 5,
+    "sqlite_schema": "UNCHANGED",
+    "prior_receipts": "PRESERVED",
+    "production_promotion": "PROHIBITED"
+  },
+  "observed_capabilities": {
+    "agent_loop": "PRESENT",
+    "work_run_state_machine": "PRESENT",
+    "checkpoint_contract": "mucaro-agent-checkpoint/1.0",
+    "task_dag_contract": "mucaro-agent-task-dag/1.0",
+    "tool_governance": "PRESENT",
+    "permission_gates": "PRESENT",
+    "subagents": "PRESENT_BOUNDED",
+    "mcp_connectors": "PRESENT",
+    "scoped_explicit_memory": "PRESENT",
+    "hybrid_model_routing": "PRESENT",
+    "retrieval_evaluation": "PRESENT",
+    "answer_trace_validation": "PRESENT"
+  },
+  "existing_evaluation": {
+    "tgt008_local_live": "RECEIPT_REPORTED_PASS_WITH_LIMITATIONS",
+    "tgt009_remote": "REPORTED_IN_RELEASE_ARCHITECTURE_REQUIRES_RECEIPT_REVIEW",
+    "tgt010_model_routing": "REPORTED_IN_RELEASE_ARCHITECTURE_REQUIRES_RECEIPT_REVIEW",
+    "matrix012_model_routing_benchmark": "REPORTED_IN_RELEASE_ARCHITECTURE_REQUIRES_RECEIPT_REVIEW",
+    "transcript_smollm3_results": "HISTORICAL_OBSERVATIONS_NOT_CONTROLLED_BENCHMARK"
+  },
+  "work_packages": [
+    "AGENT_LIFECYCLE_AND_ORCHESTRATION",
+    "CONTROLLED_AUTONOMY_AND_SECURITY",
+    "CONTEXT_MEMORY_AND_RETRIEVAL",
+    "MODEL_PROVIDER_AND_HYBRID_ROUTING",
+    "TRANSCRIPT_BEHAVIORAL_BENCHMARK",
+    "PERFORMANCE_AND_HOST_COMPATIBILITY",
+    "FRAMEWORK_CAPABILITY_COMPARISON"
+  ],
+  "gates": {
+    "G01_SOURCE": "PASS",
+    "G02_INVENTORY": "OPEN",
+    "G03_PRESERVATION": "OPEN_PENDING_FULL_AUDIT",
+    "G04_GOVERNANCE": "OPEN",
+    "G05_HYBRID_PRIVACY": "OPEN",
+    "G06_EVALUATION": "OPEN",
+    "G07_PERFORMANCE": "OPEN",
+    "G08_FRAMEWORK": "OPEN",
+    "G09_RELEASE": "WITHHELD"
+  },
+  "limitations": [
+    "Source-level inspection is not native runtime verification.",
+    "The recorded TGT-008 test demonstrates one local end-to-end path, not comparative answer quality.",
+    "Apple Silicon release qualification does not establish Intel Mac compatibility.",
+    "No complete transcript benchmark has been adjudicated yet."
+  ],
+  "prohibitions": [
+    "NO_MODEL_REPLACEMENT",
+    "NO_MODEL_DOWNLOAD",
+    "NO_SQLITE_MIGRATION",
+    "NO_APPLICATION_RUNTIME_CHANGE",
+    "NO_UNAPPROVED_TOOL_EXECUTION",
+    "NO_PRODUCTION_PROMOTION"
+  ]
+}
