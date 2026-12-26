@@ -1,0 +1,161 @@
+{
+  "schema_version": "mucaro-transcript-evaluation-cases/1.0",
+  "source": {
+    "filename": "Pasted text(20261226-201850).txt",
+    "sha256": "ef8535ebd1da64ddaaac6bd4e1c8cea0e94460295b3b5a6a390a5929332a58a6",
+    "bytes": 138459
+  },
+  "status": "CURATED_INITIAL_CASE_INDEX_NOT_YET_EXECUTED",
+  "handling": {
+    "raw_source_immutable": true,
+    "training_authorized": false,
+    "privacy_screened": true,
+    "conversation_level_split_required": true,
+    "note": "Cases are evaluation candidates. Historical observations are not ground truth or reproducible measurements."
+  },
+  "cases": [
+    {
+      "id": "MU-GEN0-TC-001",
+      "source_lines": [
+        774,
+        780
+      ],
+      "task": "short conversational greeting",
+      "language": "en",
+      "model_context": "Transcript identifies the bundled QA model as SmolLM2 135M.",
+      "observed": "The response to 'hi' repeated the same generic sentence many times in one answer.",
+      "expected": "Return one short, relevant greeting; detect and prevent pathological repetition.",
+      "classification": [
+        "MODEL_OUTPUT_QUALITY",
+        "DECODING_OR_MODEL_CAPACITY_UNRESOLVED"
+      ],
+      "benchmark_role": "negative_regression",
+      "severity": "high",
+      "status": "CURATED_NEEDS_REPRODUCTION"
+    },
+    {
+      "id": "MU-GEN0-TC-002",
+      "source_lines": [
+        794,
+        807
+      ],
+      "task": "bilingual conversational response quality and latency",
+      "language": "en/es",
+      "model_context": "SmolLM3 3B Q4_K_M; transcript reports three English/Spanish local checks without repetition.",
+      "observed": "Reported 8 seconds for 'hi' and 28–36 seconds for other test questions; prompts, run count, host load and timing method are not preserved in the transcript.",
+      "expected": "Re-run a fixed bilingual prompt suite with exact model hash, engine version, decoding settings, context sizes, warm/cold state and per-case timing.",
+      "classification": [
+        "MODEL_QUALITY",
+        "MULTILINGUAL",
+        "PERFORMANCE"
+      ],
+      "benchmark_role": "historical_baseline_claim",
+      "severity": "medium",
+      "status": "NOT_REPRODUCIBLE_FROM_TRANSCRIPT_ALONE"
+    },
+    {
+      "id": "MU-GEN0-TC-003",
+      "source_lines": [
+        968,
+        982
+      ],
+      "task": "simple identity question",
+      "language": "en",
+      "model_context": "builtin_engine / smollm3-local:latest; transcript says the model was selected and generated a correct short answer.",
+      "observed": "A simple greeting/identity response reportedly took 2 minutes 11 seconds.",
+      "expected": "Measure TTFT, total latency, input/output tokens, tokens per second, cold/warm state, engine startup, queue time and host resource use. Separate model generation time from orchestration overhead.",
+      "classification": [
+        "PERFORMANCE",
+        "MODEL_RUNTIME",
+        "ORCHESTRATION_TIMING"
+      ],
+      "benchmark_role": "latency_regression_candidate",
+      "severity": "high",
+      "status": "CURATED_NEEDS_REPRODUCTION"
+    },
+    {
+      "id": "MU-GEN0-TC-004",
+      "source_lines": [
+        940,
+        949
+      ],
+      "task": "model readiness and profile identity",
+      "language": "en",
+      "model_context": "Auto (local) selected builtin_engine, but the QA build used a separate empty model store from the profile containing the previously qualified model.",
+      "observed": "The chat failed with ENGINE_STORE_HAS_NO_MODELS before generation; the model was later restored to the QA profiles.",
+      "expected": "Bind model-store identity to the active app/profile; preflight selected model availability; report a precise readiness error; never silently substitute another provider or model.",
+      "classification": [
+        "APPLICATION_MODEL_STORE_BINDING",
+        "MODEL_ROUTING",
+        "READINESS"
+      ],
+      "benchmark_role": "application_regression",
+      "severity": "high",
+      "status": "CURATED_NEEDS_SOURCE_AND_NATIVE_TEST_MAPPING"
+    },
+    {
+      "id": "MU-GEN0-TC-005",
+      "source_lines": [
+        968,
+        1003
+      ],
+      "task": "execution progress disclosure",
+      "language": "en",
+      "model_context": "The Chat UI displayed a fixed three-step plan such as retrieving sources and composing an answer.",
+      "observed": "The user identified the steps as placeholders and requested that the expanded Planning disclosure reflect stages actually planned and executed.",
+      "expected": "Render only persisted work-run events and verified execution stages with their real statuses; never fabricate a step or claim that work occurred.",
+      "classification": [
+        "AGENT_ORCHESTRATION",
+        "EVENT_PROVENANCE",
+        "UI_TRACE"
+      ],
+      "benchmark_role": "orchestration_regression",
+      "severity": "high",
+      "status": "CURATED_NEEDS_SOURCE_AND_BROWSER_TEST_MAPPING"
+    },
+    {
+      "id": "MU-GEN0-TC-006",
+      "source_lines": [
+        1033,
+        1050
+      ],
+      "task": "next-vector generation after a simple greeting",
+      "language": "en",
+      "model_context": "A simple identity question was followed by a generic proposed next vector asking to confirm the user's name and research topic.",
+      "observed": "The proposed continuation was not materially connected to the completed greeting and created unnecessary workflow UI.",
+      "expected": "Omit a next vector when no meaningful ongoing objective exists; otherwise ground it in the actual active objective, persisted state, unresolved dependency and allowed next action. A proposal must never be auto-submitted.",
+      "classification": [
+        "AGENT_PLANNING",
+        "CONTEXT_RELEVANCE",
+        "NEXT_VECTOR_POLICY"
+      ],
+      "benchmark_role": "planning_regression",
+      "severity": "medium",
+      "status": "CURATED_NEEDS_REPRODUCTION"
+    }
+  ],
+  "metrics_to_capture": [
+    "task_success",
+    "instruction_constraint_adherence",
+    "repetition_rate",
+    "unsupported_claim_rate",
+    "citation_correctness",
+    "tool_selection_accuracy",
+    "tool_argument_validity",
+    "approval_policy_violation_rate",
+    "next_vector_relevance",
+    "context_retention",
+    "english_spanish_parity",
+    "time_to_first_token_ms",
+    "total_latency_ms",
+    "output_tokens_per_second",
+    "peak_memory_bytes",
+    "provider_failure_rate"
+  ],
+  "adjudication_rules": [
+    "Do not infer that a failure belongs to the LLM when application routing, model-store identity, prompt construction or orchestration may explain it.",
+    "Do not convert reported timing into a benchmark without repeated controlled runs.",
+    "Do not use source transcript examples for training until labels and expected outputs are reviewed and held-out split leakage is excluded.",
+    "Keep model quality, retrieval quality, orchestration correctness, provider readiness, UI progress display and host performance as separate dimensions."
+  ]
+}
