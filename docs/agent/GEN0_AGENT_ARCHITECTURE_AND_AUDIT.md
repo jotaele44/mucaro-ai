@@ -315,7 +315,8 @@ The initial source-to-test audit now identifies the following test-function coun
 | `backend/tests/test_local_model.py` | 22 |
 | `backend/tests/test_remote_contracts.py` | 3 |
 | `backend/tests/test_model_permission.py` | 6 |
-| **Total** | **141** |
+| `backend/tests/test_memory_policy.py` | 4 |
+| **Total** | **145** |
 
 Notable existing negative/edge coverage includes:
 - plan mode executes nothing;
@@ -358,7 +359,7 @@ The 2m11 observation and the earlier 8-second / 28–36-second claims remain inc
 - **MATRIX-012:** historical eight-scenario routing eligibility matrix PASS; not a model-quality benchmark.
 - **INV-004:** historical remote content-fencing and answer-contract evidence PASS.
 - **Agent governance:** extensive source/test coverage exists; execution of the suites on this branch remains OPEN.
-- **Transcript benchmark:** 11 cases curated; no cases executed or human-adjudicated yet.
+- **Transcript benchmark:** 12 cases curated; no cases executed or human-adjudicated yet.
 - **Intel performance:** OPEN; no reproducible native benchmark was executed.
 - **Framework decision:** retain the established runtime; evaluate DSPy only as an isolated post-baseline optimization experiment. Do not introduce eve, LangGraph, or a second orchestration runtime into this established application.
 
