@@ -21,8 +21,8 @@
   },
   "transcript_case_index": {
     "path": "backend/tests/fixtures/agent_gen0/transcript_case_index_v1.json",
-    "cases": 11,
-    "status": "CURATED_11_CASES_NOT_EXECUTED_NOT_TRAINING_DATA"
+    "cases": 12,
+    "status": "CURATED_12_CASES_NOT_EXECUTED_NOT_TRAINING_DATA"
   },
   "preservation": {
     "application": "UNCHANGED",
@@ -69,7 +69,7 @@
     "G03_PRESERVATION": "PASS_DOCS_ONLY_BRANCH_DIFF_SCHEMA_V5_UNCHANGED_PRIOR_RECEIPTS_PRESERVED",
     "G04_GOVERNANCE": "EXISTING_NEGATIVE_TESTS_AND_RECEIPTS_MAPPED_EXECUTION_ON_GEN0_OPEN",
     "G05_HYBRID_PRIVACY": "HISTORICAL_TGT008_TGT009_AND_INV004_EVIDENCE_PASS_PACKAGED_APP_AND_INTEL_HOST_REPLAY_OPEN",
-    "G06_EVALUATION": "11_CASES_CURATED_PROTOCOL_DRAFTED_HELDOUT_NOT_READY_NO_EXECUTION",
+    "G06_EVALUATION": "12_CASES_CURATED_PROTOCOL_DRAFTED_HELDOUT_NOT_READY_NO_EXECUTION",
     "G07_PERFORMANCE": "INTEL_PROTOCOL_DRAFTED_NO_HOST_BENCHMARK_EXECUTED",
     "G08_FRAMEWORK": "EXISTING_RUNTIME_RETAINED_DSPY_ISOLATED_EXPERIMENT_DEFERRED",
     "G09_RELEASE": "WITHHELD"
@@ -80,7 +80,7 @@
     "TGT-009 is one live Anthropic request from a cloud development container, not packaged-app operation or quality at scale.",
     "MATRIX-012 is an eight-scenario provider eligibility matrix, not a model quality or latency benchmark.",
     "Apple Silicon release qualification does not establish Intel Mac compatibility.",
-    "The eleven transcript cases are curated but not executed, human-adjudicated, or split into a held-out evaluation set."
+    "The twelve transcript cases are curated but not executed, human-adjudicated, or split into a held-out evaluation set."
   ],
   "prohibitions": [
     "NO_MODEL_REPLACEMENT",
@@ -92,7 +92,7 @@
   ],
   "source_to_test_inventory": {
     "status": "PARTIAL_SOURCE_AND_TEST_MAPPING_COMPLETE_FOR_CORE_AGENT_SURFACES",
-    "declared_test_functions": 141,
+    "declared_test_functions": 145,
     "execution": "NOT_RUN_DURING_THIS_REMOTE_GITHUB_AUDIT",
     "suites": {
       "backend/tests/test_agent_loop.py": 18,
@@ -103,7 +103,8 @@
       "backend/tests/test_subagents.py": 10,
       "backend/tests/test_local_model.py": 22,
       "backend/tests/test_remote_contracts.py": 3,
-      "backend/tests/test_model_permission.py": 6
+      "backend/tests/test_model_permission.py": 6,
+      "backend/tests/test_memory_policy.py": 4
     }
   },
   "recovered_certifications": {
