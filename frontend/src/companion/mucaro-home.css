@@ -1,0 +1,172 @@
+.mucaro-home { position:relative; isolation:isolate; flex:1; min-height:0; display:grid; align-items:center; overflow:auto; padding:clamp(1.1rem,4vw,4rem); background:#100d0b; color:#fff1df; }
+.mucaro-home .mucaro-scene { position:absolute; inset:0; margin:0; z-index:-1; overflow:hidden; background:#162435 var(--mucaro-scene-url) center/cover no-repeat; display:grid; grid-template-rows:1fr auto; }
+.mucaro-home .mucaro-scene::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg,#100d0bf2 0%,#100d0bd6 28%,#100d0b37 65%,#100d0b48),linear-gradient(0deg,#100d0baf,transparent 38%); }
+.mucaro-home .mucaro-scene-brand { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
+.mucaro-home .mucaro-character { grid-row:1; justify-self:end; align-self:center; margin-inline-end:clamp(2rem,12vw,12rem); width:clamp(9rem,31vw,22rem); max-height:none; }
+.mucaro-home .reference-owl { max-width:none; }
+.mucaro-home .mucaro-stage-dock { grid-row:2; justify-self:end; margin:.9rem; }
+.mucaro-home .mucaro-appearance>div { z-index:4; }
+.mucaro-home-content { position:relative; z-index:1; max-width:min(48vw,720px); width:100%; padding-inline:clamp(0rem,2vw,2rem); box-sizing:border-box; }
+.mucaro-home-content header h1 { font:740 clamp(2.65rem,4.8vw,5.4rem)/1.04 var(--font); margin:.55rem 0 .95rem; letter-spacing:-.052em; text-wrap:balance; }
+.mucaro-home-content header p { margin:0; color:#ead5c5; }
+.mucaro-home-kicker { display:flex; align-items:center; gap:.7rem; font:650 .76rem/1.4 var(--font); letter-spacing:.16em; text-transform:uppercase; }
+.mucaro-home-kicker::before {content:""; width:clamp(16px,2.1vw,34px); height:2px; background:#c79a82; border-radius:2px; flex:none;}
+.mucaro-home-content header .mucaro-home-subtitle {font-size:clamp(.95rem,1.15vw,1.18rem); line-height:1.52; max-width:34ch; color:#e8ccba;}
+.mucaro-home-functions { display:grid; gap:.65rem; max-width:340px; margin-top:2.9rem; position:relative; }
+.mucaro-home-functions button { min-height:46px; font:inherit; border:1px solid #c79a8270; border-radius:.7rem; color:#fff1df; background:#1d1512ed; cursor:pointer; text-align:left; padding:.7rem 1rem; }
+.mucaro-home-functions button:hover { background:#33241c; }
+.mucaro-home-functions button:focus-visible { outline:2px solid #f6c393; outline-offset:3px; }
+.mucaro-home-primary { min-height:70px!important; width:100%; display:flex; justify-content:space-between; align-items:center; box-shadow:0 14px 28px #0005; }
+.mucaro-home-primary strong,.mucaro-home-primary small { display:block; }
+.mucaro-home-primary small { margin-top:.25rem; color:#e0c6b7; }
+.mucaro-home-arrow { font-size:1.4rem; color:#efbb98; }
+.mucaro-baby { display:block; position:relative; width:50px; height:50px; pointer-events:none; }
+.mucaro-baby .reference-owl { width:100%; height:100%; max-width:none; }
+.mucaro-chat-page { flex:1; min-height:0; overflow:hidden; }
+.mucaro-chat-page[hidden] { display:none; }
+.mucaro-chat-page .chat-clean { background:radial-gradient(ellipse at 60% 0%,#231a16 0%,#100d0b 65%); }
+.mucaro-chat-top { display:grid; grid-template-columns:1fr minmax(76px,156px) 1fr; align-items:center; min-height:58px; padding-inline:clamp(.55rem,2vw,1.35rem); width:100%; box-sizing:border-box; border-bottom:1px solid #c79a8266; background:#17110f; flex:none; }
+.mucaro-chat-top strong { text-align:right; padding-right:.3rem; color:#fff1df; font-size:.9rem; }
+.mucaro-back-home { justify-self:start; white-space:nowrap; }
+.mucaro-chat-owl { width:100%; height:50px; display:grid; place-items:center; pointer-events:none; position:relative; }
+.mucaro-chat-owl::after { content:""; position:absolute; inset:auto 0 5px; height:1px; background:linear-gradient(90deg,transparent,#c79a8270,transparent); }
+.mucaro-chat-owl .mucaro-baby { z-index:1; transition:transform 440ms cubic-bezier(.28,.7,.44,1); }
+.mucaro-chat-owl .mucaro-baby[data-perch="left"] { transform:translateX(clamp(-38px,-3vw,-11px)); }
+.mucaro-chat-owl .mucaro-baby[data-perch="right"] { transform:translateX(clamp(11px,3vw,38px)); }
+.mucaro-baby[data-owl-in-flight] { z-index:10000; }
+@media(max-width:680px) {
+  .mucaro-home { align-items:end; padding-bottom:4.75rem; }
+  .mucaro-home .mucaro-character {width:clamp(8rem,43vw,12rem);margin:1.25rem 1rem 0 0;align-self:start;}
+  .mucaro-home-content { max-width:100%; padding:0; }
+  .mucaro-home .mucaro-scene::before { background:linear-gradient(0deg,#100d0b 8%,#100d0beb 38%,#100d0b25 78%); }
+  .mucaro-home-content header h1 { font-size:clamp(2rem,8.3vw,3.5rem); }
+  .mucaro-home-functions { margin-top:2.4rem; }
+}
+@media(prefers-reduced-motion:reduce) { .mucaro-chat-owl .mucaro-baby { transition:none; } }
+.mucaro-home .mucaro-scene { z-index:0; }
+.mucaro-home-content { z-index:1; }
+.mucaro-back-home { color:#fff1df; }
+.mucaro-back-home:hover { color:#ffe3cb; background:#35231a; }
+
+@media(prefers-reduced-motion:no-preference){
+.mucaro-baby[data-owl-in-flight] .reference-owl{animation:mucaro-handoff-wings 220ms steps(1) infinite}
+@keyframes mucaro-handoff-wings{0%,100%{background-position:0% 60%}50%{background-position:20% 60%}}
+}
+
+/* Temporary presentation layer; the actual companion stays at its real dock. */
+body:has(.app[data-owl-launch="transforming"]) #sprite-v2 {visibility:hidden;pointer-events:none}
+/* The transfer overlay owns the single visible owl until it reaches the Home perch. */
+.app[data-owl-launch="transforming"] .mucaro-home .mucaro-character {visibility:hidden;pointer-events:none}
+.mucaro-first-chat-flight {position:fixed;z-index:10020;transform-origin:0 0;pointer-events:none}
+.mucaro-first-chat-flight .reference-owl {display:block;width:100%;height:100%;max-width:none}
+@media(prefers-reduced-motion:reduce){.mucaro-first-chat-flight{display:none}}
+/* Every functional workspace exposes a clear, noninteractive default ledge.
+   The runtime chooses the nearest safe position if that ledge is occupied. */
+.mucaro-workspace-perch {position:absolute;top:12px;right:20px;width:60px;height:56px;pointer-events:none;z-index:1}
+.mucaro-workspace-perch::after {position:absolute;content:"";left:4px;right:4px;bottom:4px;height:1px;background:linear-gradient(90deg,transparent,#c79a8270,transparent)}
+.mucaro-workspace-perch .mucaro-baby {width:100%;height:100%}
+#sprite-v2 {cursor:grab!important}
+#sprite-v2[data-dragging] {cursor:grabbing!important}
+.mucaro-character {touch-action:none;cursor:pointer!important}
+/* Motion stays inside the artwork; the hero's true dragged position never
+   changes from a reaction. The sprite frames tell the story of each beat. */
+@media(prefers-reduced-motion:no-preference){
+ .mucaro-character[data-reaction="dance"] .reference-owl {transform-origin:50% 92%;animation:mucarito-hero-dance 8.4s cubic-bezier(.4,0,.2,1) both}
+ .mucaro-character[data-reaction="stretch"] .reference-owl {transform-origin:50% 92%;animation:mucarito-hero-stretch 4.7s cubic-bezier(.4,0,.2,1) both}
+ @keyframes mucarito-hero-dance {
+  0%,5% {transform:none}
+  9% {transform:translate(-2%,1%) rotate(-5deg)}
+  16% {transform:translate(-5%,-2%) rotate(-8deg)}
+  22% {transform:translate(5%,-3%) rotate(8deg)}
+  28% {transform:none}
+  34% {transform:translateY(-5%) rotate(-5deg)}
+  39% {transform:translateY(-1%) rotate(5deg)}
+  44% {transform:translateY(-8%) rotate(-3deg)}
+  50% {transform:translateY(1%) rotate(3deg)}
+  56% {transform:none}
+  64% {transform:translate(-6%,-5%) rotate(-10deg)}
+  70% {transform:translate(5%,-2%) rotate(9deg)}
+  77% {transform:translateY(-10%) rotate(-4deg) scale(1.03)}
+  82% {transform:translateY(-1%) rotate(5deg)}
+  89% {transform:translateY(-3%) rotate(-3deg)}
+  94% {transform:translateY(2%) rotate(-6deg)}
+  100% {transform:none}
+ }
+ @keyframes mucarito-hero-stretch {
+  0%,10% {transform:none}
+  26% {transform:translateY(2%) rotate(-4deg) scale(.98,.96)}
+  37% {transform:translateY(1%) rotate(-2deg)}
+  51% {transform:translateY(-3%) scale(1,1.035)}
+  62% {transform:translateX(-1.5%) rotate(-3deg)}
+  72% {transform:translateX(1.5%) rotate(3deg)}
+  84% {transform:translateY(1.5%) scale(1,.98)}
+  100% {transform:none}
+ }
+}
+
+/* Exact approved laptop pose remains visible for the whole confirmed response.
+   Tiny alternating movements suggest typing without replacing the laptop frame. */
+#sprite-v2[data-laptop-active] > span,
+.mucaro-character[data-working] .reference-owl[data-pose="refLaptop"] {
+  animation: mucarito-laptop-typing 960ms ease-in-out infinite;
+  transform-origin: 50% 92%;
+}
+@keyframes mucarito-laptop-typing {
+  0%, 100% { translate: 0 0; scale: 1; }
+  22% { translate: 0 .5px; scale: 1 .991; }
+  45% { translate: 0 0; scale: 1; }
+  65% { translate: 0 .7px; scale: 1 .986; }
+  82% { translate: 0 0; scale: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sprite-v2[data-laptop-active] > span,
+  .mucaro-character[data-working] .reference-owl[data-pose="refLaptop"] { animation: none; }
+}
+
+/* A separate flag decal covers only the old sticker on refLaptop [5,4].
+   Coordinates are the 256px atlas cell, not the viewport or hit target;
+   the lid artwork, companion transforms and original atlas stay unchanged.
+   A large appearance preview and live small sprite use the exact same decal.
+   Lid edges in the approved cell run approximately (-10,+57), so the flag
+   is mapped onto that plane with x' = x - .18y + 5.04. Horizontal stripes
+   follow the lid lip; vertical edges follow its leftward lean. The sticker
+   remains opaque and fully covers the former sticker, with subtle lid shading. */
+#sprite-v2[data-pose="refLaptop"] > span,
+.reference-owl[data-pose="refLaptop"] { position:relative; }
+#sprite-v2[data-pose="refLaptop"] > span::after,
+.reference-owl[data-pose="refLaptop"]::after {
+  content:"";
+  position:absolute;
+  left:48.828125%;
+  top:73.4375%;
+  width:18.75%;
+  height:10.9375%;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 28' shape-rendering='crispEdges'%3E%3Cdefs%3E%3ClinearGradient id='lid' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop stop-color='%23ffffff' stop-opacity='.025'/%3E%3Cstop offset='1' stop-color='%23221b17' stop-opacity='.09'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg transform='matrix(1 0 -.18 1 5.04 0)'%3E%3Cpath fill='%23e03744' d='M0 0H42V28H0Z'/%3E%3Cpath fill='%23fff8ef' d='M0 5.6H42V11.2H0ZM0 16.8H42V22.4H0Z'/%3E%3Cpath fill='%23267bc0' d='M0 0L17.5 14 0 28Z'/%3E%3Cpath fill='%23fff8ef' d='M6.1 8.1L7.7 12.1 12 12.1 8.5 14.9 9.9 19 6.1 16.5 2.3 19 3.7 14.9 .2 12.1 4.5 12.1Z'/%3E%3Cpath fill='url(%23lid)' d='M0 0H42V28H0Z'/%3E%3C/g%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  image-rendering:pixelated;
+  pointer-events:none;
+}
+
+/* Dock hit targets never move. The copper icon face alone follows the magnetic field. */
+.mucaro-home .mucaro-home-dock { position:absolute; bottom:clamp(14px,2.5vh,30px); left:50%; transform:translateX(-50%); z-index:3; display:flex; align-items:center; gap:9px; margin:0; padding:9px 12px 8px; max-width:calc(100% - 24px); width:max-content; border:1px solid #c79a8270; border-radius:24px; background:linear-gradient(152deg,#35241de6,#17110ff0); box-shadow:inset 0 1px #ffdbba15,0 14px 38px #0009; backdrop-filter:blur(16px); }
+.mucaro-home-dock button,.mucaro-home-dock button.mucaro-home-primary { width:80px; min-height:80px!important; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:6px; padding:4px 2px; border:0; border-radius:13px; background:none; box-shadow:none; text-align:center; }
+.mucaro-home-dock .dock-icon-slot {display:block; width:var(--dock-icon-size);height:var(--dock-icon-size);pointer-events:none; flex:none;}
+.mucaro-home-dock .dock-icon { display:grid; place-items:center; width:100%; height:100%; border-radius:15px; border:1px solid #e9b99972; background:linear-gradient(140deg,#805b47,#3b2b23); box-shadow:inset 0 1px #fff3,0 4px 10px #0008; color:#f6dbc8; transition:transform 150ms cubic-bezier(.2,.75,.28,1),border-color 150ms,background 150ms; transform:translate(var(--dock-x,0px),var(--dock-y,0px)) scale(var(--dock-scale,1)); transform-origin:center; pointer-events:none; }
+.mucaro-home-dock button:hover .dock-icon,.mucaro-home-dock button:focus-visible .dock-icon { border-color:#f8cda6; background:linear-gradient(140deg,#936c55,#493227); }
+.mucaro-home-dock .dock-label { font-size:11px; font-weight:550; line-height:1.3; color:#f1d9c8; white-space:nowrap; pointer-events:none; }
+.mucaro-home .mucaro-home-content { padding-bottom:90px; }
+.mucaro-home .mucaro-stage-dock { border-color:#c79a8250; border-radius:12px; background:#1c1410dd; color:#f4dfcf; box-shadow:0 5px 18px #0006; }
+.mucaro-home .mucaro-appearance summary {background:#503a2e; color:#f4dfcf;}
+/* The status controls have a dedicated strip above the dock when both cannot coexist side by side. */
+@media(max-width:850px) {
+ .mucaro-home .mucaro-stage-dock {position:absolute;bottom:calc(clamp(14px,2.5vh,30px) + 109px);right:0;margin:0 14px;max-width:calc(100% - 28px);}
+}
+@media(max-width:680px) {
+ .mucaro-home {grid-template-columns:minmax(0,1fr);padding-bottom:clamp(210px,28vh,235px);}
+ .mucaro-home .mucaro-home-content {padding-bottom:0;}
+ .mucaro-home .mucaro-home-dock{gap:5px;padding-inline:8px}
+ .mucaro-home .dock-label{font-size:10px}
+}
+html[data-mucaro-home-owl-size="small"] .mucaro-home .mucaro-character { transform:scale(.75); transform-origin:center; }
+html[data-mucaro-home-owl-size="large"] .mucaro-home .mucaro-character { transform:scale(1.15); transform-origin:center; }
+@media(max-width:680px){html[data-mucaro-home-owl-size="large"] .mucaro-home .mucaro-character{transform:scale(1.05)}}
+@media(prefers-reduced-motion:reduce){.mucaro-home-dock .dock-icon{transition:none;transform:none}}
