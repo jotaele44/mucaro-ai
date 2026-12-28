@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -15,6 +16,8 @@ from backend.app.config import Settings
 from backend.app.release_receipts import write_release_receipt
 from backend.app.retrieval_eval import build_retrieval_eval_report
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
 
 def make_settings(root: Path, *, operator_token: str | None = None) -> Settings:
     return Settings(
@@ -29,6 +32,36 @@ def make_settings(root: Path, *, operator_token: str | None = None) -> Settings:
         default_model_name="mock",
         operator_token=operator_token,
     )
+
+
+def run_cli_as_module(*args: str) -> subprocess.CompletedProcess[str]:
+    """Start the CLI the way README.md and docs/CLI.md document it, in its own process."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([".", "backend"])}
+    return subprocess.run(
+        [sys.executable, "-m", "backend.app.cli", *args],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+def test_cli_runs_as_a_module():
+    result = run_cli_as_module("--help")
+
+    assert result.returncode == 0, result.stderr
+    assert "usage: mucaro" in result.stdout
+    assert "Start the local API server." in result.stdout
+
+
+def test_cli_run_as_a_module_reports_an_unknown_command_without_a_traceback():
+    result = run_cli_as_module("no-such-command")
+
+    assert result.returncode == 2
+    assert "invalid choice: 'no-such-command'" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_cli_ingest_and_ask(tmp_path: Path, capsys):

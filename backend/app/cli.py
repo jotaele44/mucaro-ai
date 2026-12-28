@@ -3753,7 +3753,11 @@ def main(argv: Sequence[str] | None = None, cfg: Settings = settings) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Run as a module, this file is __main__ and the handlers below are not imported yet.
+    # They import backend.app.cli, so run that copy, which is complete.
+    from .cli import main as canonical_main
+
+    raise SystemExit(canonical_main())
 
 
 
