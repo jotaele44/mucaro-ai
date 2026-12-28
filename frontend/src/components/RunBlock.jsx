@@ -1,3 +1,4 @@
+import {ResponseIndicator} from "./ResponseIndicator.jsx";
 import React, { useEffect, useState } from "react";
 import { api, dataUrlOf } from "../api.js";
 import { STATE_LABEL, TERMINAL_STATES, toolSummaryLabel } from "../feed.js";
@@ -337,7 +338,6 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
       <div className="assistant-block">
         <div className="run-status">
           <span className={`status-chip status-${view.state.toLowerCase()}`}>{STATE_LABEL[view.state] || view.state}</span>
-          {view.state === "RUNNING" && <span className="spinner" aria-hidden="true" />}
           {view.agentStep && !view.final && (
             <span className="muted small">Step {view.agentStep.step} of {view.agentStep.max_steps}</span>
           )}
@@ -402,6 +402,7 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
             />
           </div>
         )}
+        <ResponseIndicator view={view} />
         <Citations citations={view.citations} onOpenCitation={onOpenCitation} />
         {view.answer && <AnswerContext context={view.context} onOpenMemory={onOpenMemory} />}
 

@@ -47,9 +47,12 @@ export function deriveRun(run, events) {
     notes: [],
     lastSeq: 0,
   };
-  for (const event of events) {
+  const seen = new Set();
+  for (const event of [...events].sort((a,b)=>a.seq-b.seq)) {
+    if (Number.isInteger(event.seq)) { if (seen.has(event.seq)) continue; seen.add(event.seq); }
     view.lastSeq = Math.max(view.lastSeq, event.seq);
     const data = event.data || {};
+    view.lastActivity = event.type;
     switch (event.type) {
       case "plan":
         view.plan = data;
@@ -112,6 +115,9 @@ export function deriveRun(run, events) {
         break;
       case "error":
         view.error = data;
+        break;
+      case "cancelled":
+        view.cancelled = true;
         break;
       case "interrupted":
         view.interrupted = data;
