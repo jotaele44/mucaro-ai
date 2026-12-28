@@ -64,6 +64,20 @@ def test_cli_run_as_a_module_reports_an_unknown_command_without_a_traceback():
     assert "Traceback" not in result.stderr
 
 
+def test_cli_run_as_a_module_loads_in_a_child_process():
+    """`serve --reload` starts its server in a child, which loads the parent's module again as __mp_main__."""
+    result = subprocess.run(
+        [sys.executable, "-c", "import runpy; runpy.run_module('backend.app.cli', run_name='__mp_main__', alter_sys=True)"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_cli_ingest_and_ask(tmp_path: Path, capsys):
     cfg = make_settings(tmp_path)
     input_dir = tmp_path / "data" / "input"
