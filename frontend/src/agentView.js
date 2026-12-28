@@ -138,3 +138,44 @@ export function actionReach(call) {
   if (call?.network && call.network !== "none") parts.push(`network: ${call.network}`);
   return parts.join(" · ");
 }
+
+// The service returns a run's events one page at a time. A record shown as complete must be complete, so the
+// pages are followed by sequence number until a short one comes back.
+export const EVENT_PAGE = 500;
+
+export async function readAllEvents(fetchPage, pageSize = EVENT_PAGE, maxPages = 40) {
+  const events = [];
+  let run = null;
+  let after = 0;
+  let complete = false;
+  for (let page = 0; page < maxPages && !complete; page += 1) {
+    const payload = await fetchPage(after, pageSize);
+    const rows = payload?.events || [];
+    run = payload?.run ?? run;
+    events.push(...rows);
+    complete = rows.length < pageSize;
+    if (rows.length) after = rows[rows.length - 1].seq;
+  }
+  // `complete` is false only when the page cap stopped the read; the caller says so instead of implying the end.
+  return { run, events, complete };
+}
+
+/**
+ * Task pages from the newest down, until at least `atLeast` tasks are held or the history ends. A refresh passes
+ * the number already on screen, so older pages the person loaded stay loaded.
+ */
+export async function readRuns(fetchPage, atLeast = 1) {
+  const runs = [];
+  let next = null;
+  do {
+    const page = await fetchPage(next);
+    runs.push(...(page?.runs || []));
+    next = page?.next_before_seq ?? null;
+  } while (next && runs.length < atLeast);
+  return { runs, next };
+}
+
+/** A short fingerprint of the agent's state: equal while nothing started, finished or began waiting. */
+export function agentPulse(overview) {
+  return overview ? JSON.stringify([overview.agent_state, overview.counts, overview.attention]) : "";
+}

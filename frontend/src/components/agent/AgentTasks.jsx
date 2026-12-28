@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api.js";
-import { groupRuns, runActions, runFacts, runProgress } from "../../agentView.js";
+import { groupRuns, readAllEvents, readRuns, runActions, runFacts, runProgress } from "../../agentView.js";
 import { STATE_LABEL } from "../../feed.js";
 import { when } from "./when.js";
 
@@ -11,9 +11,16 @@ const DONE = { pause: "Pause requested.", resume: "Task resumed.", stop: "Task s
 // results are all here, which makes this the task's checkpoint record and its receipts.
 export function Transcript({ runId }) {
   const [events, setEvents] = useState(null);
+  const [complete, setComplete] = useState(true);
   useEffect(() => {
     let live = true;
-    api.runEvents(runId).then((payload) => live && setEvents(payload.events)).catch(() => live && setEvents([]));
+    readAllEvents((after, limit) => api.runEvents(runId, after, limit))
+      .then((record) => {
+        if (!live) return;
+        setEvents(record.events);
+        setComplete(record.complete);
+      })
+      .catch(() => live && setEvents([]));
     return () => {
       live = false;
     };
@@ -21,6 +28,7 @@ export function Transcript({ runId }) {
   if (!events) return <p className="muted small">Loading record…</p>;
   if (!events.length) return <p className="muted small">No events recorded.</p>;
   return (
+    <>
     <ol className="transcript" aria-label="Task record">
       {events.filter((event) => event.type !== "text_delta").map((event) => (
         <li key={event.seq}>
@@ -34,6 +42,8 @@ export function Transcript({ runId }) {
         </li>
       ))}
     </ol>
+    {!complete && <p className="muted small">This record is longer than shown here; open the chat for the rest.</p>}
+    </>
   );
 }
 
@@ -110,11 +120,15 @@ export function AgentTasks({ revision, onChanged, onOpenConversation, announce }
   const [next, setNext] = useState(null);
   const [error, setError] = useState(null);
 
-  const load = useCallback(async (before) => {
+  const held = useRef(0); // how many tasks are on screen, so a refresh re-reads that range and not just the first page
+
+  // Reads from the newest task down to at least `atLeast` tasks. A refresh keeps every page the person loaded.
+  const load = useCallback(async (atLeast) => {
     try {
-      const page = await api.workRuns(before);
-      setRuns((previous) => (before ? [...(previous || []), ...page.runs] : page.runs));
-      setNext(page.next_before_seq);
+      const result = await readRuns((before) => api.workRuns(before), atLeast);
+      held.current = result.runs.length;
+      setRuns(result.runs);
+      setNext(result.next);
       setError(null);
     } catch (err) {
       setError(err);
@@ -122,7 +136,7 @@ export function AgentTasks({ revision, onChanged, onOpenConversation, announce }
   }, []);
 
   useEffect(() => {
-    load(null);
+    load(Math.max(held.current, 1));
   }, [load, revision]);
 
   const groups = groupRuns(runs);
@@ -139,7 +153,7 @@ export function AgentTasks({ revision, onChanged, onOpenConversation, announce }
           </ul>
         </section>
       ))}
-      {next && <button type="button" className="secondary-button" onClick={() => load(next)}>Load older tasks</button>}
+      {next && <button type="button" className="secondary-button" onClick={() => load(held.current + 1)}>Load older tasks</button>}
     </div>
   );
 }

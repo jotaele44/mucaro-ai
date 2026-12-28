@@ -317,7 +317,7 @@ export const api = {
       `/conversations/${conversationId}/messages/${encodeURIComponent(messageKey)}`,
       json("PATCH", { content, expected_revision: expectedRevision }),
     ),
-  runEvents: (runId, after = 0) => request(`/work-runs/${runId}/events?after=${after}`),
+  runEvents: (runId, after = 0, limit) => request(`/work-runs/${runId}/events?after=${after}${limit ? `&limit=${limit}` : ""}`),
   // Scheduled tasks: prompts Mucaro sends to their own chat on a cadence while it is running.
   schedules: () => request("/schedules"),
   createSchedule: (payload) => request("/schedules", json("POST", payload)),

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../api.js";
+import { readAllEvents } from "../../agentView.js";
 import { STATE_LABEL } from "../../feed.js";
 import { Transcript } from "./AgentTasks.jsx";
 import { when } from "./when.js";
@@ -36,7 +37,7 @@ export function AgentActivity({ revision, onOpenConversation }) {
       try {
         const [page, log] = await Promise.all([api.workRuns(null), api.toolAudit()]);
         const recent = page.runs.slice(0, RECENT_RUNS);
-        const records = await Promise.all(recent.map((run) => api.runEvents(run.run_id).then((payload) => payload.events).catch(() => [])));
+        const records = await Promise.all(recent.map((run) => readAllEvents((after, limit) => api.runEvents(run.run_id, after, limit)).then((record) => record.events).catch(() => [])));
         if (!live) return;
         setRows(recent.map((run, index) => ({ run, facts: digest(records[index]) })));
         setAudit([...(log.events || [])].reverse().slice(0, AUDIT_ROWS));

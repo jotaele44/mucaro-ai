@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
 import { AgentWorkspace } from "./components/agent/AgentWorkspace.jsx";
-import { agentBadge } from "./agentView.js";
+import { agentBadge, agentPulse } from "./agentView.js";
 import { TokenGate } from "./components/TokenGate.jsx";
 import { IDLE_ACTIVITY_POLL_MS, notificationState, notificationsFor, showNotifications } from "./notifications.js";
 import { ACTIVITY_POLL_MS, anyBusy, applyActivity, attentionCount, reconcileSeen, threadMarker } from "./threadActivity.js";
@@ -130,8 +130,9 @@ export function App() {
   const loadAgentOverview = useCallback(async () => {
     try {
       const payload = await api.agentOverview();
-      // Same object when the badge would not change, so a quiet poll causes no re-render.
-      setAgentOverview((current) => (current && current.attention_total === payload.attention_total && current.agent_state === payload.agent_state ? current : payload));
+      // Same object when nothing moved, so a quiet poll causes no re-render. Counts are compared too: a scheduled
+      // run that starts and finishes between two polls changes them even though the agent reads idle both times.
+      setAgentOverview((current) => (current && agentPulse(current) === agentPulse(payload) ? current : payload));
     } catch {
       /* surfaced by the health banner */
     }
@@ -350,7 +351,7 @@ export function App() {
           />
         )}
         {health.state === "ok" && view === "agent" && (
-          <AgentWorkspace options={options} announce={announce} reconnect={reconnect} onOpenConversation={openConversation} onAttentionChanged={loadAgentOverview} />
+          <AgentWorkspace options={options} announce={announce} reconnect={reconnect} appPulse={agentPulse(agentOverview)} onOpenConversation={openConversation} onAttentionChanged={loadAgentOverview} />
         )}
         {health.state === "ok" && view === "workbench" && <WorkbenchWorkspace announce={announce} />}
         {health.state === "ok" && view === "sources" && <SourcesWorkspace announce={announce} />}

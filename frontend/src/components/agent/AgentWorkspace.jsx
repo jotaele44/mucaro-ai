@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api.js";
-import { AGENT_TABS, agentStateLabel, attentionLines } from "../../agentView.js";
+import { AGENT_TABS, agentPulse, agentStateLabel, attentionLines } from "../../agentView.js";
 import { ScheduledTasks } from "../ScheduledTasks.jsx";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentApprovals } from "./AgentApprovals.jsx";
@@ -13,7 +13,7 @@ const REFRESH_MS = 4000;
 // Mucarito Agent: the place for work that outlives one reply. It shows what the service's own records say about
 // runs, schedules, projects and approvals. It shares the chat's model, memory, tools and permission rules, and
 // it runs nothing by itself: every action that changes something still waits for the person's approval.
-export function AgentWorkspace({ options, announce, reconnect = 0, onOpenConversation, onAttentionChanged }) {
+export function AgentWorkspace({ options, announce, reconnect = 0, appPulse = "", onOpenConversation, onAttentionChanged }) {
   const [tab, setTab] = useState("overview");
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState(null);
@@ -31,9 +31,11 @@ export function AgentWorkspace({ options, announce, reconnect = 0, onOpenConvers
     }
   }, []);
 
+  // `appPulse` changes when the app's own slow poll sees the agent's counts move, which is how work started by a
+  // schedule reaches a workspace that was idle and so not polling for itself.
   useEffect(() => {
     load();
-  }, [load, revision, reconnect]);
+  }, [load, revision, reconnect, appPulse]);
 
   // While something is working or waiting, keep the picture current; an idle agent is not polled.
   const live = overview ? overview.agent_state !== "IDLE" : false;
@@ -65,7 +67,7 @@ export function AgentWorkspace({ options, announce, reconnect = 0, onOpenConvers
   // The sections re-read their data when the person changes something here (revision) and whenever the service's
   // own picture changes underneath them: a run moving on, an approval being used (pulse). Without the second, a
   // list read just after Retry or Approve would keep showing the moment before the run caught up.
-  const pulse = overview ? JSON.stringify([overview.counts, overview.attention]) : "";
+  const pulse = agentPulse(overview);
   const stamp = `${revision}:${pulse}`;
   const counts = overview?.counts || {};
   const tabCount = {

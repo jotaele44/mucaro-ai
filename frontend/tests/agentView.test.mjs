@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AGENT_TABS, APPROVAL_STAGES, OPEN_STATES, TASK_GROUPS, actionReach, agentBadge, agentStateLabel, approvalStage,
-  attentionLines, groupRuns, runActions, runFacts, runProgress,
+  attentionLines, agentPulse, groupRuns, readAllEvents, readRuns, runActions, runFacts, runProgress,
 } from "../src/agentView.js";
 import { ACTIVE_STATES, STATE_LABEL, TERMINAL_STATES } from "../src/feed.js";
 
@@ -98,4 +98,44 @@ test("an action's reach is described from the service's flags", () => {
   assert.equal(actionReach({ mutates_state: true, network: "none" }), "changes data");
   assert.equal(actionReach({ mutates_state: false, network: "public" }), "read-only · network: public");
   assert.equal(actionReach({ mutates_state: null }), "");
+});
+
+test("a task record is read to its end, page by page", async () => {
+  const all = Array.from({ length: 7 }, (_, index) => ({ seq: index + 1, type: index === 6 ? "final" : "text_delta" }));
+  const asked = [];
+  const fetchPage = async (after, limit) => {
+    asked.push(after);
+    return { run: { run_id: "r1" }, events: all.filter((event) => event.seq > after).slice(0, limit) };
+  };
+  const record = await readAllEvents(fetchPage, 3);
+  assert.deepEqual(asked, [0, 3, 6]);
+  assert.deepEqual(record.events.map((event) => event.seq), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(record.events.at(-1).type, "final");
+  assert.equal(record.complete, true);
+  assert.equal(record.run.run_id, "r1");
+  // An exact multiple of the page size needs one more, empty, page to know it ended.
+  const even = await readAllEvents(async (after, limit) => ({ events: all.slice(0, 6).filter((event) => event.seq > after).slice(0, limit) }), 3);
+  assert.equal(even.events.length, 6);
+  assert.equal(even.complete, true);
+  // The page cap is reported, never passed off as the end of the record.
+  const capped = await readAllEvents(fetchPage, 3, 2);
+  assert.deepEqual([capped.events.length, capped.complete], [6, false]);
+  assert.deepEqual(await readAllEvents(async () => ({ events: [] })), { run: null, events: [], complete: true });
+});
+
+test("a refresh re-reads every task page already loaded", async () => {
+  const pages = { start: { runs: ["a", "b"], next_before_seq: 20 }, 20: { runs: ["c", "d"], next_before_seq: 10 }, 10: { runs: ["e"], next_before_seq: null } };
+  const fetchPage = async (before) => pages[before ?? "start"];
+  assert.deepEqual(await readRuns(fetchPage, 1), { runs: ["a", "b"], next: 20 });
+  assert.deepEqual(await readRuns(fetchPage, 3), { runs: ["a", "b", "c", "d"], next: 10 }); // "load older": one more than held
+  assert.deepEqual(await readRuns(fetchPage, 4), { runs: ["a", "b", "c", "d"], next: 10 }); // a refresh of four held tasks
+  assert.deepEqual(await readRuns(fetchPage, 99), { runs: ["a", "b", "c", "d", "e"], next: null });
+});
+
+test("the agent's pulse moves when work starts or finishes, even if it reads idle both times", () => {
+  const idle = { agent_state: "IDLE", counts: { COMPLETED: 1 }, attention: { approvals: 0 } };
+  assert.equal(agentPulse(null), "");
+  assert.equal(agentPulse(idle), agentPulse({ ...idle, active: ["ignored"] }));
+  assert.notEqual(agentPulse(idle), agentPulse({ ...idle, counts: { COMPLETED: 2 } }));
+  assert.notEqual(agentPulse(idle), agentPulse({ ...idle, attention: { approvals: 1 } }));
 });
