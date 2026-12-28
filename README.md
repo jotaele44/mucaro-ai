@@ -161,7 +161,17 @@ another computer receives your recordings, so it needs **Allow a server on anoth
 `MUCARO_AI_LIVE_MODE=1`. Browsers allow the microphone only on `localhost` or an `https` address,
 so on a phone voice input needs phone access over TLS.
 
-**Scheduled tasks.** In **Background tasks → Scheduled**, a schedule sends a message to its own
+**Mucarito Agent.** The sidebar entry under **New chat** opens the agent workspace: longer work
+that outlives one reply. **Overview** shows what is running and what waits on you; **Tasks** lists
+every run with **Pause**, **Resume**, **Stop** and **Retry** and its event record; **Projects**
+group chats and schedules under shared instructions; **Automations** holds schedules;
+**Approvals** shows each action as proposed, authorized, executed and verified; **Activity** shows
+the model, tools and sources each task used. Chat and the agent share one model setup, one memory
+and one set of permissions. Pause takes effect after the step in flight. Retry sends the request
+again as a new task, and every action asks for approval again. An action is shown as verified only
+when the tamper-evident audit record confirms it ran. Tasks advance only while Mucaro is running.
+
+**Scheduled tasks.** In **Mucarito Agent → Automations**, a schedule sends a message to its own
 chat every N minutes (15 or more), daily at a time, or weekly on a day, in this computer's local
 time, with the mode and default model you choose. Nothing is approved for you: a run that needs a
 decision waits at the approval card, and while it waits the next times are skipped rather than
