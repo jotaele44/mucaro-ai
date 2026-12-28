@@ -175,6 +175,33 @@
         "MATRIX-018",
         "MATRIX-019"
       ]
+    },
+    {
+      "contradiction_id": "RC-010",
+      "type": "SCOPE",
+      "observation_a": {
+        "claim": "Mucaro is not the model provider, and model weights are not bundled",
+        "evidence": "docs/MUCARO_FLAGPOLE_V1.md binding invariant 1; docs/release/RELEASE_ENGINEERING_STATE.md assumption A3; _architecture/release/local_ai_declaration_v1.json limitations"
+      },
+      "observation_b": {
+        "claim": "The adopted scope has Mucaro run local models itself, store and download model weights, and serve a model API to other applications",
+        "evidence": "_architecture/release/scope_delta_ledger_v1.json SD-014 to SD-019; _architecture/runtime_independence_v1.json local_model target OPTIONAL_BUNDLED_MODEL_ENGINE_OR_USER_SELECTED_LOOPBACK_ENGINE"
+      },
+      "adjudication": "Adjudicated by the project-owner scope decision of 2026-12-02. The built-in engine is one optional provider adapter behind the model router, beside the external loopback and remote providers, which stay. Mucaro remains provider-independent: no workflow requires the built-in engine. Mucaro trains and authors no model and bundles no weights in the application; weights enter only through an import or download the operator starts. The engine binary is bundled. Flagpole invariant 1 is read as 'Mucaro is not tied to a model provider and does not author models'. Assumption A3 stays accurate until the engine ships and is then amended with the declaration.",
+      "state": "ADJUDICATED",
+      "material": true,
+      "materiality_reason": "Decides whether running, storing and serving local models is in the release scope and whether the engine binary is part of the packaged application (MATRIX-004: packaging behavior).",
+      "related_requirement_ids": [
+        "TGT-008",
+        "TGT-010",
+        "TGT-026",
+        "SD-014",
+        "SD-015",
+        "SD-016",
+        "SD-017",
+        "SD-018",
+        "SD-019"
+      ]
     }
   ]
 }

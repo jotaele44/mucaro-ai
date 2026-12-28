@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
 from collections import Counter
 from typing import Any
 
@@ -126,3 +127,57 @@ def load_persistent_index(cfg: Settings = settings) -> dict[str, Any] | None:
     if payload.get("version") != INDEX_VERSION:
         return None
     return payload
+
+
+PreparedEntry = tuple[dict[str, Any], dict[str, float], set[str] | None]
+Postings = dict[str, tuple[int, ...]]
+_LOADED_INDEX: dict[str, tuple[tuple[int, int, int], dict[str, Any], list[PreparedEntry], dict[str, float], Postings]] = {}
+_LOADED_INDEX_LOCK = threading.Lock()
+
+
+def load_persistent_index_prepared(
+    cfg: Settings = settings,
+) -> tuple[dict[str, Any], list[PreparedEntry], dict[str, float], Postings] | None:
+    """The persistent index with its per-entry vectors already converted, loaded once per version of the file.
+
+    Returns (index, entries, idf, postings): each entry is (chunk, vector, token set or None when the stored tokens
+    are not a list), skipping malformed entries exactly as persistent retrieval does. postings maps each term to the
+    ascending positions of the entries whose vector has a non-zero weight for it: the only entries a query with that
+    term can score above zero. build_persistent_index replaces the file atomically, so a rebuild changes its inode,
+    mtime or size and is loaded again.
+    """
+    path = index_path(cfg)
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    with _LOADED_INDEX_LOCK:
+        cached = _LOADED_INDEX.get(str(path))
+    if cached is not None and cached[0] == key:
+        return cached[1], cached[2], cached[3], cached[4]
+    payload = load_persistent_index(cfg)
+    if payload is None:
+        return None
+    idf_raw = payload.get("idf", {})
+    idf = {str(term): float(value) for term, value in idf_raw.items()} if isinstance(idf_raw, dict) else {}
+    prepared: list[tuple[dict[str, Any], dict[str, float], set[str] | None]] = []
+    entries = payload.get("entries", [])
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        chunk = entry.get("chunk")
+        vector = entry.get("vector")
+        tokens = entry.get("tokens", [])
+        if not isinstance(chunk, dict) or not isinstance(vector, dict):
+            continue
+        prepared.append((chunk, {str(term): float(value) for term, value in vector.items()}, set(tokens) if isinstance(tokens, list) else None))
+    building: dict[str, list[int]] = {}
+    for position, (_, vector, _) in enumerate(prepared):
+        for term, value in vector.items():
+            if value:
+                building.setdefault(term, []).append(position)
+    postings = {term: tuple(positions) for term, positions in building.items()}
+    with _LOADED_INDEX_LOCK:
+        _LOADED_INDEX[str(path)] = (key, payload, prepared, idf, postings)
+    return payload, prepared, idf, postings

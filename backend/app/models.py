@@ -25,6 +25,9 @@ class ConversationModelConfig(BaseModel):
     model_name: str | None = Field(default=None, max_length=200)
     allow_live: bool = False
     agent: bool = False
+    vision: bool = False
+    # Connectors (MCP servers, by id) whose tools this chat's model may propose. Each call still asks.
+    connectors: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -49,14 +52,56 @@ class ModelServerSettings(BaseModel):
     api_key: str | None = Field(default=None, max_length=2000)
 
 
+class SpeechServerSettings(ModelServerSettings):
+    # Sending recordings to a server that is not on this computer needs this explicit yes.
+    allow_remote: bool | None = None
+
+
 class ModelSettingsRequest(BaseModel):
     local: ModelServerSettings | None = None
     remote: ModelServerSettings | None = None
+    speech: SpeechServerSettings | None = None
 
 
 class ModelProbeRequest(BaseModel):
     base_url: str = Field(min_length=1, max_length=500)
     api_key: str | None = Field(default=None, max_length=2000)
+
+
+class ModelImportRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str | None = Field(default=None, max_length=250)
+    replace: bool = False
+    capabilities: list[str] | None = Field(default=None, max_length=8)
+
+
+class ModelPullRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=600)
+    name: str | None = Field(default=None, max_length=250)
+    replace: bool = False
+
+
+class ModelCopyRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=250)
+    destination: str = Field(min_length=1, max_length=250)
+
+
+class ModelApiSwitchRequest(BaseModel):
+    enabled: bool
+    port: int | None = Field(default=None, ge=1024, le=65535)
+
+
+class ModelApiKeyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    scopes: list[str] | None = Field(default=None, max_length=4)
+
+
+class EngineLoadRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=250)
+
+
+class EngineUnloadRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=250)
 
 
 class ConversationUpdateRequest(BaseModel):
@@ -162,6 +207,10 @@ class RunOptions(BaseModel):
     system_offline: bool = False
     # Let the chat's model propose tool calls; every proposal still goes through the approval gate.
     agent: bool = False
+    # The chat's model can read images. Without it an attached image is not sent to the model.
+    vision: bool = False
+    # Connectors switched on for this chat; their tools are offered only while `agent` is on.
+    connectors: list[str] = Field(default_factory=list, max_length=20)
 
 
 class MessageRequest(BaseModel):
@@ -171,6 +220,66 @@ class MessageRequest(BaseModel):
     interrupt: bool = False
     dismiss_pending_question: bool = False
     options: RunOptions = Field(default_factory=RunOptions)
+    # Files already uploaded to this conversation that this message carries.
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ConnectorRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=60)
+    transport: Literal["stdio", "http"] | None = None
+    command: str | list[str] | None = None
+    confirm_command: bool | None = None
+    url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=2000)
+    allow_remote: bool | None = None
+    enabled: bool | None = None
+
+
+class ScheduleCadence(BaseModel):
+    kind: Literal["interval", "daily", "weekly"]
+    minutes: int | None = Field(default=None, ge=1, le=10080)
+    time: str | None = Field(default=None, max_length=5)
+    weekday: str | None = Field(default=None, max_length=9)
+
+
+class ScheduleRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=1, max_length=20000)
+    mode: Literal["plan", "ask", "auto"] = "ask"
+    cadence: ScheduleCadence
+    options: RunOptions = Field(default_factory=RunOptions)
+
+
+class ScheduleUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    prompt: str | None = Field(default=None, min_length=1, max_length=20000)
+    mode: Literal["plan", "ask", "auto"] | None = None
+    cadence: ScheduleCadence | None = None
+    options: RunOptions | None = None
+    enabled: bool | None = None
+
+
+class ProjectRepo(BaseModel):
+    repo_root: str = Field(default="", max_length=2000)
+    remote_repo: str | None = Field(default=None, max_length=200)
+
+
+class ProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    instructions: str = Field(default="", max_length=1800)
+    repo: ProjectRepo | None = None
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    instructions: str | None = Field(default=None, max_length=1800)
+    repo: ProjectRepo | None = None
+
+
+class ProjectLinkRequest(BaseModel):
+    kind: Literal["conversation", "schedule", "source"]
+    id: str = Field(min_length=1, max_length=200)
+    linked: bool = True
 
 
 class MessageEditRequest(BaseModel):

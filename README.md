@@ -144,6 +144,69 @@ A message that matches none of your sources is still answered by the chat's mode
 marked **No sources used**; it is never presented as a cited answer. `mucaro ask` and
 `POST /ask` stay strict and return `ERROR_NO_RETRIEVAL_CONTEXT`.
 
+**Files and images in a message.** The **+** button in the composer (or paste and drop) attaches up
+to 10 files to a message: text, Markdown, CSV, JSON, PDF and images. They are stored with the chat
+on this computer and sent to the chat's model with that message only, as data, never as
+instructions. Images are sent only when the chat's model setting says **This model can read
+images**; otherwise the reply says the image was not sent. A file longer than the model's context
+is cut and the reply says so. Attachments are not library sources: a reply that rests on them alone
+is marked **Based on the attached files** and is not cited.
+
+**Voice input.** The microphone button in the composer records a message and sends the recording
+to a speech-to-text server you choose in **Settings → Voice input**: any server with an
+OpenAI-compatible `/audio/transcriptions` endpoint, such as a local Whisper server. The text is
+placed in the message box for you to check; it is never sent on its own. Recordings are not stored,
+and a recording stops after five minutes. A server on this computer is used freely; a server on
+another computer receives your recordings, so it needs **Allow a server on another computer** and
+`MUCARO_AI_LIVE_MODE=1`. Browsers allow the microphone only on `localhost` or an `https` address,
+so on a phone voice input needs phone access over TLS.
+
+**Mucarito Agent.** The sidebar entry under **New chat** opens the agent workspace: longer work
+that outlives one reply. **Overview** shows what is running and what waits on you; **Tasks** lists
+every run with **Pause**, **Resume**, **Stop** and **Retry** and its event record; **Projects**
+group chats and schedules under shared instructions; **Automations** holds schedules;
+**Approvals** shows each action as proposed, authorized, executed and verified; **Activity** shows
+the model, tools and sources each task used. Chat and the agent share one model setup, one memory
+and one set of permissions. Pause takes effect after the step in flight. Retry sends the request
+again as a new task, and every action asks for approval again. An action is shown as verified only
+when the tamper-evident audit record confirms it ran. Tasks advance only while Mucaro is running.
+
+**Scheduled tasks.** In **Mucarito Agent → Automations**, a schedule sends a message to its own
+chat every N minutes (15 or more), daily at a time, or weekly on a day, in this computer's local
+time, with the mode and default model you choose. Nothing is approved for you: a run that needs a
+decision waits at the approval card, and while it waits the next times are skipped rather than
+stacked up. Schedules fire only while Mucaro is running; a time missed while it was closed is
+recorded as missed, not replayed. **Run now**, **Pause** and **Delete** are on each schedule;
+deleting one keeps its chat. Set `MUCARO_AI_SCHEDULER=0` to stop schedules from firing.
+
+**Notifications.** **Settings → Notifications** asks the browser for permission. A Mucaro tab
+in the background then tells you when a chat finishes, fails or needs your approval, including
+chats started by a schedule. Like the microphone, browser notifications need `localhost` or
+`https`. There are no phone push notifications.
+
+**Connectors (MCP servers).** **Settings → Connectors** adds a Model Context Protocol server: a
+program on this computer (stdio, for example `npx -y @modelcontextprotocol/server-filesystem
+/path/to/folder`) or a server address (Streamable HTTP). Saving one runs nothing: a command must be
+confirmed before it is saved, and **Refresh tools** is what starts the server and reads its tools.
+Tools with a name or input schema Mucaro cannot use safely are skipped and counted. Switch
+connectors on per chat from the chat's **Model** button (with **Let the model propose actions** on).
+Every call a model proposes to a connector asks you first, in every mode including Auto; each call
+starts the server, runs that one tool and stops it. What a server returns is shown to the model as
+untrusted content. A server on another computer needs **Allow other computer** and
+`MUCARO_AI_LIVE_MODE=1`; its API key is write-only and is never shown again. Adding, changing,
+refreshing and removing connectors are recorded in the governance audit (host only, never the key).
+
+**Subagents.** With **Let the model propose actions** on, the chat's model may propose
+`agent.delegate`: hand one self-contained task to a subagent. Allowing it starts a second model loop
+inside the same run, on the same model, with the same tools as the chat (its repository binding and
+switched-on connectors included) except `agent.delegate` itself. The subagent sees only its task, not
+the chat history, memory or sources. Every action it proposes appears as an ordinary approval card
+marked "Subagent N", under the same rules as the chat's own (Auto pre-approves only local read-only
+actions, and only with a local model). It has up to 6 steps; at most 3 subagents run per message, one
+at a time. Its answer returns to the chat's model as untrusted tool output, and the run's trace
+records which subagents ran and which actions they requested (never the task text). Stopping the run
+stops its subagent and cancels its pending actions.
+
 Copy `.env.example` to `.env` and fill only what you need. `scripts/launch_app.py`
 and `scripts/dev_start.py` load `.env` automatically (shell-exported values win);
 when running `uvicorn` or `mucaro serve` directly, export the variables in your
@@ -155,6 +218,8 @@ shell instead.
 - `MUCARO_AI_MODEL`: model name for live mode.
 - `MUCARO_AI_LOCAL_MODEL_URL`, `MUCARO_AI_LOCAL_MODEL`: defaults for a model served on this computer through an OpenAI-compatible API (Ollama, LM Studio, llama.cpp). Default URL is `http://127.0.0.1:11434/v1`; with no model named, the first model the server lists is used.
 - `MUCARO_AI_REMOTE_MODEL_URL`, `MUCARO_AI_REMOTE_MODEL`, `MUCARO_AI_REMOTE_MODEL_API_KEY`: defaults for an OpenAI-compatible server on another machine (vLLM, a remote Ollama, a hosted open-model endpoint). Content is sent there only for chats that allow it.
+- `MUCARO_AI_SPEECH_URL`, `MUCARO_AI_SPEECH_MODEL`, `MUCARO_AI_SPEECH_API_KEY`: defaults for the voice-input speech-to-text server (OpenAI-compatible `/audio/transcriptions`). The model defaults to `whisper-1`. Settings saved in the app win.
+- `MUCARO_AI_SCHEDULER=0`: scheduled tasks do not fire (they can still be created, edited and run by hand). Default is on.
 - `MUCARO_AI_MODEL_EFFORT`: how much the live Anthropic model thinks before it answers: `low` (default, fastest first word), `medium`, `high`, `xhigh`, `max`, or `default` to leave it to the model. It is sent only to models that accept it.
 - `MUCARO_AI_MAX_UPLOAD_BYTES`: API upload limit. Default is 25 MB.
 - `MUCARO_AI_SQLITE_WAL=0`: keep SQLite's rollback journal instead of WAL (the default), for example when the data directory is on a network share.

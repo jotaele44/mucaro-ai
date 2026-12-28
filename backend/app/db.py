@@ -10,13 +10,27 @@ from typing import Any
 from .config import parse_bool, settings
 
 # Bump when tables change; init_db only ever moves the recorded version forward.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 6
+
+
+class _ClosingConnection(sqlite3.Connection):
+    """`with get_connection(...) as conn:` commits or rolls back like sqlite3, then also closes the connection.
+
+    sqlite3's own context manager only ends the transaction, which left every such connection open until garbage
+    collection. Code that manages a connection by hand (BEGIN IMMEDIATE ... COMMIT, then close()) is unaffected.
+    """
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
 
 
 def get_connection(sqlite_path: Path | None = None) -> sqlite3.Connection:
     path = sqlite_path or settings.sqlite_path
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30)
+    conn = sqlite3.connect(path, timeout=30, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -120,6 +134,14 @@ _SCHEMA_SQL = """
                 conversation_id TEXT PRIMARY KEY,
                 payload_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS schedules (
+                schedule_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS projects (
+                project_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS schema_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -176,7 +198,7 @@ def ensure_db(sqlite_path: Path | None = None) -> None:
     _INITIALIZED_PATHS.add(str(path.resolve()))
 
 
-PAYLOAD_TABLES = frozenset({"sources", "chunks", "runs", "execution_gates", "conversations", "agent_checkpoints", "interactions"})
+PAYLOAD_TABLES = frozenset({"sources", "chunks", "runs", "execution_gates", "conversations", "agent_checkpoints", "interactions", "schedules", "projects"})
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 
 
@@ -189,19 +211,29 @@ def _checked_identifiers(table: str, key_field: str | None = None) -> None:
 
 
 def upsert_payload(table: str, key_field: str, payload: dict[str, Any], sqlite_path: Path | None = None) -> None:
+    upsert_payloads(table, key_field, [payload], sqlite_path)
+
+
+def upsert_payloads(table: str, key_field: str, payloads: list[dict[str, Any]], sqlite_path: Path | None = None) -> int:
+    """Insert or replace many rows in one transaction (one commit, one fsync) instead of one per row."""
     _checked_identifiers(table, key_field)
-    key = payload[key_field]
+    if not payloads:
+        return 0
     with get_connection(sqlite_path) as conn:
         if table == "chunks":
-            conn.execute(
+            conn.executemany(
                 "INSERT OR REPLACE INTO chunks (chunk_id, source_id, payload_json) VALUES (?, ?, ?)",
-                (key, payload.get("source_id", ""), json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+                [
+                    (payload["chunk_id"], payload.get("source_id", ""), json.dumps(payload, ensure_ascii=False, sort_keys=True))
+                    for payload in payloads
+                ],
             )
         else:
-            conn.execute(
+            conn.executemany(
                 f"INSERT OR REPLACE INTO {table} ({key_field}, payload_json) VALUES (?, ?)",
-                (key, json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+                [(payload[key_field], json.dumps(payload, ensure_ascii=False, sort_keys=True)) for payload in payloads],
             )
+    return len(payloads)
 
 
 def list_payloads(table: str, sqlite_path: Path | None = None) -> list[dict[str, Any]]:
@@ -209,6 +241,29 @@ def list_payloads(table: str, sqlite_path: Path | None = None) -> list[dict[str,
     with get_connection(sqlite_path) as conn:
         rows = conn.execute(f"SELECT payload_json FROM {table} ORDER BY rowid ASC").fetchall()
     return [json.loads(row["payload_json"]) for row in rows]
+
+
+def get_payload(table: str, key_field: str, key: Any, sqlite_path: Path | None = None) -> dict[str, Any] | None:
+    """One row by primary key, decoded; None when absent. Avoids decoding the whole table to find one."""
+    _checked_identifiers(table, key_field)
+    with get_connection(sqlite_path) as conn:
+        row = conn.execute(f"SELECT payload_json FROM {table} WHERE {key_field} = ?", (key,)).fetchone()
+    return json.loads(row["payload_json"]) if row else None
+
+
+def list_payloads_page(
+    table: str, *, after_rowid: int = 0, limit: int = 50, sqlite_path: Path | None = None
+) -> tuple[list[dict[str, Any]], int | None]:
+    """A page of payloads in rowid order (the order list_payloads uses) and the cursor for the next page."""
+    _checked_identifiers(table)
+    with get_connection(sqlite_path) as conn:
+        rows = conn.execute(
+            f"SELECT rowid AS rid, payload_json FROM {table} WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+            (after_rowid, limit + 1),
+        ).fetchall()
+    page = rows[:limit]
+    next_rowid = int(page[-1]["rid"]) if len(rows) > limit else None
+    return [json.loads(row["payload_json"]) for row in page], next_rowid
 
 
 def delete_payload(table: str, key_field: str, key: str, sqlite_path: Path | None = None) -> int:

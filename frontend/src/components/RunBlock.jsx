@@ -1,10 +1,19 @@
-import React, { useState } from "react";
-import { api } from "../api.js";
+import {ResponseIndicator} from "./ResponseIndicator.jsx";
+import React, { useEffect, useState } from "react";
+import { api, dataUrlOf } from "../api.js";
 import { STATE_LABEL, TERMINAL_STATES, toolSummaryLabel } from "../feed.js";
 import { answerRecords } from "../files.js";
 import { EditableMessage } from "./MessageActions.jsx";
 import { Sheet } from "./Sheet.jsx";
 import { DiffView, Json, ToolResult } from "./results/ToolResult.jsx";
+
+// Plain-language notices for the attachment flags an answer can carry.
+const ATTACHMENT_NOTICES = {
+  WARN_ATTACHMENTS_ONLY: "Based on the attached files, not on sources in your library, so this reply is not cited.",
+  WARN_ATTACHMENT_IMAGE_NOT_SENT: "An attached image was not sent: this chat's model is not set up to read images. Turn that on under Model if it can.",
+  WARN_ATTACHMENT_TRUNCATED: "An attached file was too long for this model, so only its first part was included.",
+  WARN_ATTACHMENT_UNREADABLE: "No text could be read from an attached file, so it was not included.",
+};
 
 const OUTCOME_TEXT = {
   ACTIONS_COMPLETED: "Actions finished. Open the tool summary for each result.",
@@ -35,7 +44,13 @@ function ApprovalCard({ request, onDecided, announce }) {
 
   return (
     <section className="card approval-card" aria-label={`Permission request for ${request.tool_name}`}>
-      <p className="card-kicker">{request.requested_by === "model" ? "The model wants to run an action" : "Permission needed"}</p>
+      <p className="card-kicker">
+        {request.subagent
+          ? `Subagent ${request.subagent} wants to run an action`
+          : request.requested_by === "model"
+            ? "The model wants to run an action"
+            : "Permission needed"}
+      </p>
       <h3 className="card-title">{request.tool_name}</h3>
       <details open>
         <summary>Arguments</summary>
@@ -128,6 +143,29 @@ function Arguments({ value }) {
   );
 }
 
+/** A file a message carried: its picture for an image, otherwise its name. The file itself stays on the service. */
+function SentAttachment({ conversationId, attachment }) {
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (attachment.kind !== "image" || !conversationId) return undefined;
+    let gone = false;
+    api
+      .attachmentImage(conversationId, attachment.attachment_id)
+      .then(dataUrlOf)
+      .then((url) => !gone && setPreview(url))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [conversationId, attachment.attachment_id, attachment.kind]);
+  return (
+    <li className="attachment-chip">
+      {preview ? <img src={preview} alt="" className="attachment-thumb" /> : <span className="attachment-kind" aria-hidden="true">{attachment.kind === "image" ? "img" : attachment.kind === "pdf" ? "pdf" : "doc"}</span>}
+      <span className="attachment-name">{attachment.name}</span>
+    </li>
+  );
+}
+
 function ToolDrawer({ calls, onClose }) {
   return (
     <Sheet title="Tool activity" onClose={onClose}>
@@ -138,6 +176,7 @@ function ToolDrawer({ calls, onClose }) {
             <div className="tool-row-head">
               <span className={`status-chip status-${(call.status || "PENDING").toLowerCase()}`}>{call.status || "PENDING"}</span>
               <strong>{call.tool_name}</strong>
+              {call.subagent && <span className="muted small">subagent {call.subagent}</span>}
               {call.retry_of && <span className="muted small">retry of {call.retry_of.slice(0, 16)}…</span>}
             </div>
             <details>
@@ -154,6 +193,52 @@ function ToolDrawer({ calls, onClose }) {
         ))}
       </ul>
     </Sheet>
+  );
+}
+
+const SUBAGENT_STATUS = { RUNNING: "Working", FINISHED: "Done", STOPPED: "Stopped", INTERRUPTED: "Stopped" };
+
+/** Subagents the model started in this run: their task, their own actions and what they reported back. */
+function Subagents({ subagents, calls }) {
+  if (!subagents.size) return null;
+  return (
+    <ul className="subagent-list" aria-label="Subagents">
+      {[...subagents.values()].map((child) => {
+        const own = [...calls.values()].filter((call) => call.subagent === child.n);
+        const status = child.status || "RUNNING";
+        return (
+          <li key={child.n} className="subagent">
+            <details>
+              <summary>
+                <span className={`status-chip status-${status === "FINISHED" ? "completed" : status === "RUNNING" ? "running" : "interrupted"}`}>
+                  {SUBAGENT_STATUS[status] || status}
+                </span>
+                <strong>Subagent {child.n}</strong>
+                <span className="subagent-task">{child.task}</span>
+              </summary>
+              <p className="muted small">
+                {plural(child.step || 0, "step", "steps")} · {plural(own.length, "action", "actions")}, each asked like any other
+              </p>
+              {own.length > 0 && (
+                <ul className="subagent-calls">
+                  {own.map((call) => (
+                    <li key={call.tool_call_id}>
+                      <span className={`status-chip status-${(call.status || "PENDING").toLowerCase()}`}>{call.status || "PENDING"}</span> {call.tool_name}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {child.answer && (
+                <div className="subagent-answer">
+                  <p className="muted small">Reported back to the model (not yet checked against sources):</p>
+                  <p>{child.answer}</p>
+                </div>
+              )}
+            </details>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -215,7 +300,7 @@ function Citations({ citations, onOpenCitation }) {
   );
 }
 
-export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announce, messageEdits = {}, onEditMessage }) {
+export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, onOpenAgent, announce, messageEdits = {}, onEditMessage }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolLabel = toolSummaryLabel(view.calls);
   const planSteps = view.plan?.steps || [];
@@ -241,14 +326,23 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
         >
           {view.mode !== "ask" && <span className="mode-tag">{view.mode}</span>}
         </EditableMessage>
+        {view.attachments.length > 0 && (
+          <ul className="attachment-list sent" aria-label="Files attached to this message">
+            {view.attachments.map((row) => (
+              <SentAttachment key={row.attachment_id} conversationId={view.conversationId} attachment={row} />
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="assistant-block">
         <div className="run-status">
           <span className={`status-chip status-${view.state.toLowerCase()}`}>{STATE_LABEL[view.state] || view.state}</span>
-          {view.state === "RUNNING" && <span className="spinner" aria-hidden="true" />}
           {view.agentStep && !view.final && (
             <span className="muted small">Step {view.agentStep.step} of {view.agentStep.max_steps}</span>
+          )}
+          {view.state === "PAUSED" && onOpenAgent && (
+            <button type="button" className="ghost-button" onClick={onOpenAgent}>Resume in Mucarito Agent</button>
           )}
           {(planSteps.length > 0 || view.route) && (
             <details className="plan-details">
@@ -277,6 +371,8 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
             {toolLabel}
           </button>
         )}
+
+        <Subagents subagents={view.subagents} calls={view.calls} />
 
         {view.pendingApprovals.map((request) => (
           <ApprovalCard key={request.tool_call_id} request={request} onDecided={onChanged} announce={announce} />
@@ -309,6 +405,7 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
             />
           </div>
         )}
+        <ResponseIndicator view={view} />
         <Citations citations={view.citations} onOpenCitation={onOpenCitation} />
         {view.answer && <AnswerContext context={view.context} onOpenMemory={onOpenMemory} />}
 
@@ -318,6 +415,8 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
               ? "Some sources contain instruction-like text. It was treated as data only and nothing was executed."
               : warning.status === "NOTE_CHAT_BOUND_TO_CLONED_REPOSITORY"
                 ? `This chat now works on the cloned repository at ${warning.detail}.`
+                : ATTACHMENT_NOTICES[warning.status]
+                ? ATTACHMENT_NOTICES[warning.status]
                 : warning.status === "WARN_NO_SOURCES_USED"
                 ? "No sources used: nothing in your local library matched this message, so this reply is the model's own and is not cited."
                 : warning.status === "WARN_NARRATION_CONTRADICTS_RECORDS"

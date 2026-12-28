@@ -1,6 +1,6 @@
 {
   "schema_version": "mucaro-release-dag/1.0",
-  "updated_utc": "2026-11-23T15:34:32Z",
+  "updated_utc": "2026-12-20T23:47:06Z",
   "nodes": [
     {
       "node_id": "N00",
@@ -324,7 +324,7 @@
         "N03",
         "N05"
       ],
-      "state": "PROVISIONAL",
+      "state": "PASS",
       "risk": "MEDIUM",
       "user_value": "HIGH",
       "downstream_unlock_value": "HIGH",
@@ -333,7 +333,7 @@
         "model-routing benchmark"
       ],
       "blocker": null,
-      "notes": "Routing, MATRIX-012 and TGT-009 PASS (live remote evaluation 2026-11-17, receipt _architecture/release/evidence/tgt009_live_9e8659bb22b3.json); local provider verified against a protocol-faithful fake server. Remaining: real local-model evaluation (TGT-008) and INV-004 residue."
+      "notes": "PASS at main 6041320748f0d65f92556226bd64cfe58a9b0913: TGT-008 (real local model on Apple Silicon, run https://github.com/jotaele44/mucaro-ai/actions/runs/48423367338), TGT-009 (live remote evaluation), TGT-010, MATRIX-012 (model-routing benchmark) and INV-004 (remote contract tests) are all PASS."
     },
     {
       "node_id": "N14",
@@ -448,10 +448,11 @@
       "expected_rework_cost": "HIGH",
       "evidence_required": [
         "rendered QA at desktop and 390px widths",
-        "phone access (SD-012): sign-in from a real iPhone over a real network"
+        "phone access (SD-012): sign-in from a real iPhone over a real network",
+        "VoiceOver in the macOS app (TGT-036) and software keyboard on a real iPhone (MOB-F01)"
       ],
       "blocker": null,
-      "notes": "Conversation-first GUI with Sources/Memory/Provenance/Settings; GIS/OCR/Code workspaces open. SD-012 (phone access) is implemented and PROVISIONAL until a physical iPhone session is observed."
+      "notes": "Conversation-first GUI with Sources/Memory/Provenance/Settings and GIS/OCR/Code/Artifacts workspaces. 11 of 15 rows PASS (GOAL-002 and MOB-F20 via rendered QA run 50692544847, PR #419). Open: TGT-036, MOB-F01 and SD-012 need a Mac with VoiceOver or a physical iPhone (docs/release/N17_DEVICE_CHECKS.md); INV-022 needs an owner decision on the Workbench planning surface."
     },
     {
       "node_id": "N18",
@@ -621,7 +622,8 @@
         "N23",
         "N21",
         "N18",
-        "N26"
+        "N26",
+        "N27"
       ],
       "state": "OPEN",
       "risk": "LOW",
@@ -656,6 +658,33 @@
       ],
       "blocker": null,
       "notes": "PASS: project-owner binding decision adopts the already hash-bound MUCARO_RELEASE_ENGINEERING_CONTRACT_V1 as the canonical Workbench Specification; denominator unchanged."
+    },
+    {
+      "node_id": "N27",
+      "title": "Built-in model runtime (engine, model store, model API)",
+      "requirement_ids": [
+        "SD-014",
+        "SD-015",
+        "SD-016",
+        "SD-017",
+        "SD-018",
+        "SD-019"
+      ],
+      "dependencies": [
+        "N13"
+      ],
+      "state": "OPEN",
+      "risk": "HIGH",
+      "user_value": "HIGH",
+      "downstream_unlock_value": "MEDIUM",
+      "expected_rework_cost": "HIGH",
+      "evidence_required": [
+        "model store, engine supervisor and model API tests against a scripted fake engine",
+        "live certification with a pinned llama.cpp server and a pinned small model",
+        "packaged macOS arm64 evidence that the bundled engine starts and loads a model"
+      ],
+      "blocker": null,
+      "notes": "OPEN: scope adopted 2026-12-02 (SD-014 to SD-019). Nothing implemented yet."
     }
   ]
 }

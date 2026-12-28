@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
-import { TasksDrawer } from "./components/TasksDrawer.jsx";
+import { AgentWorkspace } from "./components/agent/AgentWorkspace.jsx";
+import { agentBadge, agentPulse } from "./agentView.js";
 import { TokenGate } from "./components/TokenGate.jsx";
+import { IDLE_ACTIVITY_POLL_MS, notificationState, notificationsFor, showNotifications } from "./notifications.js";
 import { ACTIVITY_POLL_MS, anyBusy, applyActivity, attentionCount, reconcileSeen, threadMarker } from "./threadActivity.js";
 import { MemoryWorkspace } from "./components/workspaces/MemoryWorkspace.jsx";
 import { ProvenanceWorkspace } from "./components/workspaces/ProvenanceWorkspace.jsx";
@@ -12,9 +14,11 @@ import { WorkbenchWorkspace } from "./components/workspaces/WorkbenchWorkspace.j
 import { ArtifactsWorkspace } from "./components/workspaces/ArtifactsWorkspace.jsx";
 import { CodeWorkspace, GisWorkspace, OcrWorkspace } from "./components/workspaces/SpecializedWorkspaces.jsx";
 import { useOnline } from "./online.js";
+import { Sidebar, Icon } from "./components/Sidebar.jsx";
+import { useSidebar } from "./sidebarState.js";
 
+// Chat and Mucarito Agent have their own sidebar entries; these are the other workspaces.
 const WORKSPACES = [
-  { id: "chat", label: "Chat" },
   { id: "workbench", label: "Workbench" },
   { id: "sources", label: "Sources" },
   { id: "gis", label: "GIS" },
@@ -59,8 +63,9 @@ export function App() {
   const [seen, setSeen] = useState(() => stored("mucaro.seenResults", null));
   const [activeId, setActiveId] = useState(() => stored("mucaro.activeConversation", null));
   const [filter, setFilter] = useState("");
-  const [navOpen, setNavOpen] = useState(false);
-  const [tasksOpen, setTasksOpen] = useState(false);
+  const sidebar = useSidebar();
+  // What the agent is doing and what it waits on, for the sidebar badge. Read with the activity poll, never per render.
+  const [agentOverview, setAgentOverview] = useState(null);
   const [modes, setModes] = useState(null);
   const [palette, setPalette] = useState(null);
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...stored("mucaro.options", {}) }));
@@ -73,6 +78,7 @@ export function App() {
   const [reconnect, setReconnect] = useState(0);
   const healthRef = useRef(health);
   const rowsRef = useRef(conversations);
+  const openRef = useRef(null); // the open-chat action, for a notification clicked later
   const polling = useRef(false);
   const offline = useRef(false);
   const online = useOnline();
@@ -92,8 +98,10 @@ export function App() {
       const payload = await api.conversations();
       setConversations(payload.conversations || []);
       setListLoaded(true);
+      return payload.conversations || [];
     } catch {
       /* surfaced by the health banner */
+      return null;
     }
   }, []);
 
@@ -103,20 +111,39 @@ export function App() {
   const pollActivity = useCallback(async () => {
     try {
       const payload = await api.conversationActivity();
-      const stale = applyActivity(rowsRef.current, payload.activity).stale;
+      const before = rowsRef.current;
+      const stale = applyActivity(before, payload.activity).stale;
       // Applied to whatever the list is by then, so a list reloaded meanwhile is not replaced by an older one.
       setConversations((current) => applyActivity(current, payload.activity).rows);
-      if (stale) loadConversations();
+      const listed = stale ? await loadConversations() : null;
+      // Only a tab in the background announces: the open tab already shows the change in the list. The change is
+      // measured against the rows from before this poll; a chat new to this tab (a scheduled run) is named from
+      // the reloaded list.
+      if (document.hidden) {
+        const titles = Object.fromEntries((listed || []).map((row) => [row.conversation_id, row.title]));
+        showNotifications(notificationsFor(before, payload.activity, titles), (id) => openRef.current?.(id));
+      }
     } catch {
       /* surfaced by the health banner */
     }
   }, [loadConversations]);
 
+  const loadAgentOverview = useCallback(async () => {
+    try {
+      const payload = await api.agentOverview();
+      // Same object when nothing moved, so a quiet poll causes no re-render. Counts are compared too: a scheduled
+      // run that starts and finishes between two polls changes them even though the agent reads idle both times.
+      setAgentOverview((current) => (current && agentPulse(current) === agentPulse(payload) ? current : payload));
+    } catch {
+      /* surfaced by the health banner */
+    }
+  }, []);
+
   // Startup and Retry: decides between ready and unreachable.
   const checkHealth = useCallback(async () => {
     try {
       await api.health();
-      const [modePayload] = await Promise.all([api.modes(), loadConversations()]);
+      const [modePayload] = await Promise.all([api.modes(), loadConversations(), loadAgentOverview()]);
       setModes(modePayload);
       // Composer autocomplete (/commands, /skills, @plugins) is optional; a failure leaves plain typing.
       api.palette().then(setPalette, () => setPalette(null));
@@ -126,7 +153,7 @@ export function App() {
       const issue = authIssueOf(err);
       setHealth((current) => (issue ? locked(current, issue) : { state: "error", error: err }));
     }
-  }, [loadConversations]);
+  }, [loadConversations, loadAgentOverview]);
 
   // Any call that finds the token refused (the computer restarted Mucaro and made a new one) sends the person to the gate.
   useEffect(() => onAuthIssue((reason) => setHealth((current) => locked(current, reason))), []);
@@ -226,13 +253,16 @@ export function App() {
 
   const busy = anyBusy(conversations);
   const serviceUp = health.state === "ok" && !health.offline;
+  // Quickly while a chat is busy, slowly otherwise so a scheduled run is noticed when it starts. A hidden tab
+  // keeps reading only when notifications are on.
   useEffect(() => {
-    if (!busy || !serviceUp) return undefined;
+    if (!serviceUp) return undefined;
     const timer = window.setInterval(() => {
-      if (!document.hidden) pollActivity();
-    }, ACTIVITY_POLL_MS);
+      if (!document.hidden || notificationState() === "on") pollActivity();
+      if (!document.hidden) loadAgentOverview();
+    }, busy ? ACTIVITY_POLL_MS : IDLE_ACTIVITY_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [busy, serviceUp, pollActivity]);
+  }, [busy, serviceUp, pollActivity, loadAgentOverview]);
   // Markers wait for the seen record, so a first load never flashes every finished chat as new.
   const attention = seen ? attentionCount(conversations, seen, openId) : 0;
   useEffect(() => persist("mucaro.options", options), [options]);
@@ -240,81 +270,53 @@ export function App() {
   function openConversation(id) {
     setActiveId(id);
     setView("chat");
-    setNavOpen(false);
+    sidebar.closeOnMobile();
   }
+  openRef.current = openConversation;
 
   const visible = conversations.filter((row) => row.title.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className={`app ${navOpen ? "nav-open" : ""}`}>
+    <div className="app" data-sidebar={sidebar.open ? "open" : "closed"} data-instant={sidebar.instant ? "true" : undefined} style={{ "--sidebar-opacity": sidebar.opacity }}>
       <a className="skip-link" href="#main">Skip to content</a>
-      <nav className="sidebar" aria-label="Primary" inert={health.state === "locked"}>
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">M</span>
-          <span>Mucaro</span>
-        </div>
-        <button type="button" className="primary-button wide" onClick={() => openConversation(null)}>
-          New chat
-        </button>
-        <ul className="workspace-nav">
-          {WORKSPACES.map((workspace) => (
-            <li key={workspace.id}>
-              <button
-                type="button"
-                aria-current={view === workspace.id ? "page" : undefined}
-                onClick={() => {
-                  setView(workspace.id);
-                  setNavOpen(false);
-                }}
-              >
-                {workspace.label}
-              </button>
-            </li>
-          ))}
-          <li>
-            <button type="button" onClick={() => { setTasksOpen(true); setNavOpen(false); }}>Background tasks</button>
-          </li>
-        </ul>
-        <div className="conversation-section">
-          <label className="field compact">
-            <span className="sr-only">Filter conversations</span>
-            <input type="search" placeholder="Filter conversations" value={filter} onChange={(event) => setFilter(event.target.value)} />
-          </label>
-          <ul className="conversation-list" aria-label="Conversations">
-            {visible.map((row) => {
-              const marker = seen ? threadMarker(row, seen) : null;
-              return (
-                <li key={row.conversation_id}>
-                  <button type="button" aria-current={row.conversation_id === activeId && view === "chat" ? "true" : undefined} onClick={() => openConversation(row.conversation_id)}>
-                    <span className="conversation-title">{row.title}</span>
-                    <span className="conversation-meta muted small">
-                      <span>{row.turn_count} turns</span>
-                      {marker && (
-                        <span className={`thread-marker thread-${marker.kind}`}>
-                          <span className="thread-dot" aria-hidden="true" />
-                          {marker.label}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-            {!visible.length && <li className="muted small pad">{conversations.length ? "No matches." : "No conversations yet."}</li>}
-          </ul>
-        </div>
-      </nav>
-      <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
-      <main id="main" className="main" tabIndex={-1}>
+      <Sidebar
+        id="app-sidebar"
+        sidebar={sidebar}
+        locked={health.state === "locked"}
+        workspaces={WORKSPACES}
+        view={view}
+        onSelectWorkspace={(id) => {
+          setView(id);
+          sidebar.closeOnMobile();
+        }}
+        onOpenAgent={() => {
+          setView("agent");
+          sidebar.closeOnMobile();
+        }}
+        agentBadge={agentBadge(agentOverview)}
+        filter={filter}
+        onFilter={setFilter}
+        conversations={visible}
+        totalConversations={conversations.length}
+        activeId={activeId}
+        seen={seen}
+        threadMarker={threadMarker}
+        onOpenConversation={openConversation}
+        onNewChat={() => openConversation(null)}
+      />
+      <main id="main" className="main" tabIndex={-1} inert={sidebar.overlay}>
         <div className="mobile-bar">
           <button
             type="button"
             className="icon-button nav-toggle"
-            aria-label="Open navigation"
+            ref={sidebar.toggleRef}
+            aria-label={sidebar.open ? "Close navigation" : "Open navigation"}
             aria-describedby={attention ? "nav-attention" : undefined}
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen(true)}
+            aria-expanded={sidebar.open}
+            aria-controls="app-sidebar"
+            aria-keyshortcuts="Control+Backslash Meta+Backslash"
+            onClick={sidebar.toggle}
           >
-            ☰
+            <Icon name="menu" />
             {attention > 0 && <span className="thread-dot nav-dot" aria-hidden="true" />}
           </button>
           {attention > 0 && (
@@ -322,7 +324,7 @@ export function App() {
               {attention === 1 ? "1 other conversation has something new." : `${attention} other conversations have something new.`}
             </span>
           )}
-          <span className="brand-inline">Mucaro</span>
+          <span className="brand-inline">Múcaro AI</span>
         </div>
         {!online && health.state === "ok" && (
           <p className="device-offline banner" role="status" data-testid="device-offline">
@@ -343,7 +345,7 @@ export function App() {
             conversationId={activeId}
             onConversationCreated={(id) => setActiveId(id)}
             onConversationsChanged={loadConversations}
-            onOpenTasks={() => setTasksOpen(true)}
+            onOpenAgent={() => setView("agent")}
             announce={announce}
             modes={modes}
             palette={palette}
@@ -351,6 +353,9 @@ export function App() {
             onDefaultModelChange={(model) => setOptions((current) => ({ ...current, ...model }))}
             onOpenMemory={() => setView("memory")}
           />
+        )}
+        {health.state === "ok" && view === "agent" && (
+          <AgentWorkspace options={options} announce={announce} reconnect={reconnect} appPulse={agentPulse(agentOverview)} onOpenConversation={openConversation} onAttentionChanged={loadAgentOverview} />
         )}
         {health.state === "ok" && view === "workbench" && <WorkbenchWorkspace announce={announce} />}
         {health.state === "ok" && view === "sources" && <SourcesWorkspace announce={announce} />}
@@ -362,7 +367,6 @@ export function App() {
         {health.state === "ok" && view === "artifacts" && <ArtifactsWorkspace announce={announce} />}
         {health.state === "ok" && view === "settings" && <SettingsWorkspace options={options} onOptionsChange={setOptions} announce={announce} />}
       </main>
-      {tasksOpen && <TasksDrawer onClose={() => setTasksOpen(false)} />}
       <div className="sr-only" role="status" aria-live="polite">{message}</div>
     </div>
   );

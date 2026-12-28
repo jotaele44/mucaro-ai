@@ -143,15 +143,36 @@ class LocalService:
         for name in ("uvicorn", "uvicorn.error"):
             logging.getLogger(name).addHandler(handler)
         self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [self.socket]}, name="mucaro-service", daemon=True)
+        self.settings = settings
+        self.model_api_status = "MODEL_API_OFF"
 
     def start(self, timeout: float = 20.0) -> None:
         self.thread.start()
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.healthy():
+                self._start_model_api()
                 return
             time.sleep(0.1)
         raise RuntimeError("local service did not become healthy")
+
+    def _start_model_api(self) -> None:
+        """Start the model API for other applications when MUCARO_AI_MODEL_API or the switch in Settings asks for it.
+
+        A failure here (port taken, not permitted) is logged and never stops the app from starting.
+        """
+        from . import model_api, model_api_settings
+
+        try:
+            if model_api.enabled_by_environment():
+                listener = model_api.CONTROL.start(self.settings)
+            else:
+                listener = model_api_settings.start_if_saved(self.settings)
+        except model_api.ModelApiListenerError as exc:
+            self.model_api_status = exc.status
+            logging.getLogger("uvicorn.error").warning("model API not started: %s %s", exc.status, exc.detail)
+        else:
+            self.model_api_status = "MODEL_API_LISTENING" if listener is not None else "MODEL_API_OFF"
 
     def healthy(self) -> bool:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -162,8 +183,15 @@ class LocalService:
             return False
 
     def stop(self, timeout: float = 10.0) -> None:
+        from . import model_api
+
+        model_api.CONTROL.stop()
         self.server.should_exit = True
         self.thread.join(timeout)
+        # Model engine processes belong to this service; none may outlive it.
+        from .model_scheduler import shutdown_all
+
+        shutdown_all()
         with contextlib.suppress(OSError):
             self.socket.close()
 

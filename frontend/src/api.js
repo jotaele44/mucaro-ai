@@ -9,6 +9,10 @@ const LAUNCH_TOKEN_KEY = "mucaro.launchToken";
 const REQUEST_TIMEOUT_MS = 30000;
 const HEALTH_TIMEOUT_MS = 5000;
 const UPLOAD_TIMEOUT_MS = 120000;
+// The service waits up to 120 s for the speech server, so the page waits a little longer than that.
+const TRANSCRIBE_TIMEOUT_MS = 150000;
+// Reading a connector's tools starts it and waits up to 60 s for an answer.
+const CONNECTOR_TIMEOUT_MS = 75000;
 // The server sends a keep-alive comment every 10 s; a stream that is silent for 25 s is dead.
 const STREAM_IDLE_MS = 25000;
 
@@ -164,11 +168,11 @@ async function request(path, options = {}) {
 const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
 /**
- * Follow a run's server-sent events with fetch (EventSource cannot send the auth header).
- * Resumes from `after`; calls onEvent for each event. Resolves with the closing event on `end`/`timeout`, and with
- * null when the server closed the stream without one. Rejects when the connection fails or goes quiet for idleMs.
+ * Read one server-sent event stream with fetch (EventSource cannot send the auth header). Calls onEvent for each
+ * event. Resolves with the closing event on `end`/`timeout`, and with null when the server closed the stream without
+ * one. Rejects when the connection fails or goes quiet for idleMs.
  */
-export async function streamRunEvents(runId, after, onEvent, signal, { idleMs = STREAM_IDLE_MS } = {}) {
+async function readEventStream(path, onEvent, signal, idleMs) {
   const inner = new AbortController();
   const forwardAbort = () => inner.abort();
   if (signal?.aborted) inner.abort();
@@ -184,7 +188,7 @@ export async function streamRunEvents(runId, after, onEvent, signal, { idleMs = 
   };
   try {
     arm();
-    const res = await fetch(`${API_BASE}/work-runs/${runId}/events/stream?after=${after}`, { headers: authHeaders(), signal: inner.signal });
+    const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders(), signal: inner.signal });
     if (!res.ok) throw await errorFrom(res);
     if (!res.body) throw new ApiError(String(res.status), "Event stream unavailable.", "INTERNAL_FAILURE");
     const reader = res.body.getReader();
@@ -225,6 +229,16 @@ export async function streamRunEvents(runId, after, onEvent, signal, { idleMs = 
   }
 }
 
+/** Follow a run's events, resuming from `after`. See readEventStream for how it ends. */
+export function streamRunEvents(runId, after, onEvent, signal, { idleMs = STREAM_IDLE_MS } = {}) {
+  return readEventStream(`/work-runs/${runId}/events/stream?after=${after}`, onEvent, signal, idleMs);
+}
+
+/** Follow a model download's events ({ seq, type, at, data }), resuming after event number `after`. */
+export function streamPullEvents(pullId, after, onEvent, signal, { idleMs = STREAM_IDLE_MS } = {}) {
+  return readEventStream(`/engine/pulls/${encodeURIComponent(pullId)}/events/stream?after=${after}`, onEvent, signal, idleMs);
+}
+
 export const api = {
   getOperatorToken: () => operatorToken,
   tokenIsLaunchManaged: () => launchManaged,
@@ -249,6 +263,32 @@ export const api = {
   config: () => request("/config"),
   models: () => request("/models"),
   saveModelSettings: (payload) => request("/models/settings", json("PUT", payload)),
+  // Mucaro's own model store, and downloads into it. A download is only ever started by the person, from Hugging Face.
+  modelApi: () => request("/model-api"),
+  setModelApi: (enabled, port) => request("/model-api", json("PUT", port ? { enabled, port } : { enabled })),
+  createModelApiKey: (name, scopes) => request("/model-api/keys", json("POST", { name, scopes })),
+  revokeModelApiKey: (id) => request(`/model-api/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  engineModels: () => request("/engine/models"),
+  removeEngineModel: (ref) => request(`/engine/models/${ref.split("/").map(encodeURIComponent).join("/")}`, { method: "DELETE" }),
+  pullModel: (source, { name, replace = false } = {}) => request("/engine/models/pull", json("POST", { source, name: name || null, replace })),
+  pulls: () => request("/engine/pulls"),
+  cancelPull: (pullId) => request(`/engine/pulls/${encodeURIComponent(pullId)}/cancel`, json("POST")),
+  discardPartials: () => request("/engine/pulls/discard-partials", json("POST")),
+  // Voice input: whether a speech-to-text server is set, and a recording turned into text (the audio is not kept).
+  speech: () => request("/speech"),
+  transcribe: (blob, language) => {
+    const form = new FormData();
+    const ext = (blob.type.split("/")[1] || "webm").split(";")[0];
+    form.append("audio", blob, `recording.${ext}`);
+    if (language) form.append("language", language);
+    return request("/transcribe", { method: "POST", body: form, timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+  },
+  // Connectors (MCP servers): saving one runs nothing; reading its tools is an explicit Refresh; the API key is write-only.
+  connectors: () => request("/connectors"),
+  createConnector: (payload) => request("/connectors", json("POST", payload)),
+  updateConnector: (id, payload) => request(`/connectors/${encodeURIComponent(id)}`, json("PATCH", payload)),
+  deleteConnector: (id) => request(`/connectors/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  refreshConnector: (id) => request(`/connectors/${encodeURIComponent(id)}/refresh`, { method: "POST", timeoutMs: CONNECTOR_TIMEOUT_MS }),
   probeModels: (baseUrl, apiKey) => request("/models/probe", json("POST", apiKey ? { base_url: baseUrl, api_key: apiKey } : { base_url: baseUrl })),
   offlineManifest: (offline = false) => request(`/offline-manifest?offline=${offline ? "true" : "false"}`),
   modes: () => request("/work-runs/modes"),
@@ -278,9 +318,31 @@ export const api = {
       `/conversations/${conversationId}/messages/${encodeURIComponent(messageKey)}`,
       json("PATCH", { content, expected_revision: expectedRevision }),
     ),
-  runEvents: (runId, after = 0) => request(`/work-runs/${runId}/events?after=${after}`),
-  workRuns: (beforeSeq) => request(`/work-runs?limit=20${beforeSeq ? `&before_seq=${beforeSeq}` : ""}`),
+  runEvents: (runId, after = 0, limit) => request(`/work-runs/${runId}/events?after=${after}${limit ? `&limit=${limit}` : ""}`),
+  // Scheduled tasks: prompts Mucaro sends to their own chat on a cadence while it is running.
+  schedules: () => request("/schedules"),
+  createSchedule: (payload) => request("/schedules", json("POST", payload)),
+  updateSchedule: (id, changes) => request(`/schedules/${encodeURIComponent(id)}`, json("PATCH", changes)),
+  deleteSchedule: (id) => request(`/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  runSchedule: (id) => request(`/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }),
+  workRuns: (beforeSeq, states) =>
+    request(`/work-runs?limit=20${beforeSeq ? `&before_seq=${beforeSeq}` : ""}${states?.length ? `&state=${states.join(",")}` : ""}`),
   stopRun: (runId) => request(`/work-runs/${runId}/stop`, { method: "POST" }),
+  // Pause holds a run after the step in flight; resume continues it; retry sends a stopped run's request again as a
+  // new run, with every approval asked afresh.
+  pauseRun: (runId) => request(`/work-runs/${runId}/pause`, { method: "POST" }),
+  resumeRun: (runId) => request(`/work-runs/${runId}/resume`, { method: "POST" }),
+  retryRun: (runId) => request(`/work-runs/${runId}/retry`, { method: "POST" }),
+  // Mucarito Agent: read-only views. Decisions go through approveTool / denyTool / resolveInteraction as in chat.
+  agentOverview: () => request("/agent/overview"),
+  agentApprovals: () => request("/agent/approvals"),
+  toolAudit: () => request("/tools/audit"),
+  projects: () => request("/projects"),
+  createProject: (payload) => request("/projects", json("POST", payload)),
+  updateProject: (id, changes) => request(`/projects/${encodeURIComponent(id)}`, json("PATCH", changes)),
+  deleteProject: (id) => request(`/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  linkProject: (id, kind, itemId, linked) => request(`/projects/${encodeURIComponent(id)}/links`, json("POST", { kind, id: itemId, linked })),
+  projectRuns: (id) => request(`/projects/${encodeURIComponent(id)}/runs?limit=20`),
   editQueuedRun: (runId, prompt, expectedVersion) => request(`/work-runs/${runId}`, json("PATCH", { prompt, expected_version: expectedVersion })),
 
   approveTool: (callId, argumentsSha256) => request(`/tools/requests/${callId}/approve`, json("POST", { arguments_sha256: argumentsSha256 })),
@@ -296,6 +358,14 @@ export const api = {
   source: (id) => request(`/sources/${id}`),
   deleteSource: (id) => request(`/sources/${id}`, { method: "DELETE" }),
   reindexSources: () => request("/sources/reindex", { method: "POST" }),
+  conversationAttachments: (id) => request(`/conversations/${id}/attachments`),
+  uploadAttachment: (id, file) => {
+    const form = new FormData();
+    form.append("upload", file, file.name);
+    return request(`/conversations/${id}/attachments`, { method: "POST", body: form, timeoutMs: UPLOAD_TIMEOUT_MS });
+  },
+  // The stored image of an attachment, fetched with the access token so it can be shown as a thumbnail.
+  attachmentImage: (id, attachmentId) => request(`/conversations/${id}/attachments/${encodeURIComponent(attachmentId)}`, { as: "blob" }),
   ingest: (file) => {
     const form = new FormData();
     form.append("upload", file);
@@ -316,3 +386,13 @@ export const api = {
   // One of the files saved with an answer: kind is "markdown", "json" or "csv".
   exportFile: (runId, kind) => request(`/exports/${encodeURIComponent(runId)}/files/${encodeURIComponent(kind)}`, { as: "blob" }),
 };
+
+/** Read a file or blob as a data: URL (the page's content policy does not allow blob: images). */
+export function dataUrlOf(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}

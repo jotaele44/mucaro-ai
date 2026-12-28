@@ -52,7 +52,21 @@ if command -v npm >/dev/null 2>&1; then
     bash scripts/repair_npm_registry.sh
   else
     # Registry is pinned per-project (frontend/.npmrc + flag); the user's global npm config is left untouched.
-    (cd frontend && npm ci --registry=https://registry.npmjs.org/)
+    if ! (cd frontend && npm ci --registry=https://registry.npmjs.org/); then
+      # npm ci deletes node_modules first; an interrupted earlier install leaves folders it
+      # cannot delete (ENOTEMPTY) and fails the same way on every rerun. Clear it and try once more.
+      if [ ! -d frontend/node_modules ]; then
+        printf '%s\n' "ERROR_FRONTEND_DEPS_INSTALL npm ci failed; check the network and rerun" >&2
+        exit 1
+      fi
+      printf '%s\n' "WARN_FRONTEND_DEPS_STALE clearing frontend/node_modules and retrying npm ci once" >&2
+      rm -rf frontend/node_modules
+      if [ -d frontend/node_modules ]; then
+        printf '%s\n' "ERROR_FRONTEND_DEPS_BUSY another program is using frontend/node_modules; close it and rerun" >&2
+        exit 1
+      fi
+      (cd frontend && npm ci --registry=https://registry.npmjs.org/) || exit 1
+    fi
   fi
   printf '%s\n' "FRONTEND_DEPS_OK"
 else

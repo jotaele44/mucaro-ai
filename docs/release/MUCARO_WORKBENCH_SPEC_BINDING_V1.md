@@ -10,7 +10,7 @@ The already-bound `MUCARO_RELEASE_ENGINEERING_CONTRACT_V1` at
 `docs/release/MUCARO_RELEASE_ENGINEERING_CONTRACT_V1.md` is the canonical
 **Mucaro AI Release-Grade Workbench Specification** for the current release scope.
 
-The historical search for a separate document with that title is therefore superseded as an identity question. No separate third specification is required for the current 139-row release denominator.
+The historical search for a separate document with that title is therefore superseded as an identity question. No separate third specification is required for the release denominator (139 rows at the time of this decision; 145 since denominator migration M-001).
 
 ## Identity classification
 

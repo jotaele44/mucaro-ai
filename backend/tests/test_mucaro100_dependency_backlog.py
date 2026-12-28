@@ -25,13 +25,13 @@ def example_register():
            for i in range(100)]
     rel = [{"requirement_id": f"TGT-{i:03}", "state": "PASS" if i < 61 else "OPEN",
             "scope_state": "IN_SCOPE", "dependencies": []}
-           for i in range(138)]
+           for i in range(144)]
     rel.append({"requirement_id": "LEARN-GATE-001", "state": "NOT_APPLICABLE",
                 "scope_state": "NOT_APPLICABLE", "dependencies": []})
     blockers = [{"blocker_id": f"BLK-{i}"} for i in range(6)]
     return {
         "capability_event_audit": {"requirements": cap, "non_pass_count": 37},
-        "release_acceptance": {"requirements": rel, "non_pass_applicable_count": 77},
+        "release_acceptance": {"requirements": rel, "non_pass_applicable_count": 83},
         "blocker_ledger": blockers,
         "source": {"commit": "fixture"},
     }
@@ -40,8 +40,8 @@ def example_register():
 def test_exact_counts_and_no_fabricated_edges(planner, example_register):
     result = planner.plan(example_register, "fixture-digest")
     assert result["counts"]["capability_non_pass"] == 37
-    assert result["counts"]["release_non_pass"] == 77
-    assert result["counts"]["task_occurrences"] == 114
+    assert result["counts"]["release_non_pass"] == 83
+    assert result["counts"]["task_occurrences"] == 120
     assert result["declared_edges"] == []
     assert result["register_sha256"] == "fixture-digest"
 

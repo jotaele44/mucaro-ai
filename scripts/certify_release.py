@@ -8,12 +8,16 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.release_receipts import write_release_receipt  # noqa: E402
+from backend.app.release_receipts import write_release_receipt
+from backend.app.security_gates import judge_python_audit
+
+DISPOSITIONS = ROOT / "_architecture" / "release" / "security" / "static_security_dispositions_v1.json"
 
 ENV_KEY_PATTERN = "ANTHROPIC" + "_API" + "_KEY"
 SECRET_PATTERN = re.compile(
@@ -131,6 +135,26 @@ def gate_command(name: str, cmd: list[str], *, cwd: Path = ROOT) -> Gate:
     else:
         detail = " | ".join(lines[-80:])
     return Gate(name, status, detail)
+
+
+def gate_python_audit(name: str, cmd: list[str]) -> Gate:
+    """pip-audit; when it reports findings, pass only if each one has a dated exception in force."""
+    primary = gate_command(name, cmd)
+    if primary.status == "PASS":
+        return primary
+    print("RUN", " ".join([*cmd, "--format", "json"]))
+    proc = subprocess.run([*cmd, "--format", "json"], cwd=ROOT, text=True, capture_output=True, check=False)
+    try:
+        report = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return primary
+    rows = json.loads(DISPOSITIONS.read_text(encoding="utf-8")).get("vulnerability_dispositions", [])
+    judged = judge_python_audit(report, rows, today=datetime.now(UTC).date())
+    if not judged["ok"] or not judged["accepted"]:
+        reasons = "; ".join(f"{row['package']} {row['version']} {row['id']}: {row['reason']}" for row in judged["unresolved"])
+        return Gate(name, "FAIL", f"{reasons or 'audit failed without a finding'} | {primary.detail}")
+    accepted = ", ".join(f"{row['package']} {row['version']} {row['id']}" for row in judged["accepted"])
+    return Gate(name, "PASS", f"audited={judged['audited']} accepted_by_dated_exception={accepted}")
 
 
 def _node_candidates() -> list[str]:
@@ -304,7 +328,7 @@ def main() -> int:
     gates.append(gate_package_artifact_verification(package_artifact))
     gates.extend(
         [
-            gate_command(
+            gate_python_audit(
                 "python_audit",
                 [
                     sys.executable,
@@ -316,7 +340,7 @@ def main() -> int:
                     "off",
                 ],
             ),
-            gate_command(
+            gate_python_audit(
                 "python_runtime_lock_audit",
                 [
                     sys.executable,
@@ -331,7 +355,7 @@ def main() -> int:
                     "off",
                 ],
             ),
-            gate_command(
+            gate_python_audit(
                 "python_runtime_arm64_lock_audit",
                 [
                     sys.executable,

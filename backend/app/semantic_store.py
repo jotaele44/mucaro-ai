@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 from typing import Any
 
 from .config import Settings, settings
@@ -116,15 +117,34 @@ def _normalize_chunk(raw_chunk: dict[str, Any], fallback_index: int, warnings: l
     return chunk
 
 
+def _reusable_embeddings(cfg: Settings) -> dict[tuple[str, str], list[float]]:
+    """Embeddings already stored, keyed by (chunk_id, text). The embedding is a pure function of the text and the
+    model, so an unchanged chunk keeps its stored vector and a rebuild only embeds new or changed chunks."""
+    store = load_semantic_store(cfg)
+    if not store or store.get("embedding_model") != EMBEDDING_MODEL or store.get("embedding_dimensions") != EMBEDDING_DIMENSIONS:
+        return {}
+    reusable: dict[tuple[str, str], list[float]] = {}
+    for entry in store.get("entries") or []:
+        chunk = entry.get("chunk") if isinstance(entry, dict) else None
+        embedding = entry.get("embedding") if isinstance(entry, dict) else None
+        if isinstance(chunk, dict) and isinstance(embedding, list):
+            reusable[(str(chunk.get("chunk_id")), str(chunk.get("text", "")))] = embedding
+    return reusable
+
+
 def build_semantic_store(chunks: list[dict[str, Any]], cfg: Settings = settings) -> dict[str, Any]:
     cfg.ensure_dirs()
     warnings: list[str] = []
     entries: list[dict[str, Any]] = []
+    reusable = _reusable_embeddings(cfg)
     for fallback_index, raw_chunk in enumerate(chunks):
         chunk = _normalize_chunk(raw_chunk, fallback_index, warnings)
         if chunk is None:
             continue
-        embedding = embed_text(str(chunk.get("text", "")))
+        text = str(chunk.get("text", ""))
+        embedding = reusable.get((chunk["chunk_id"], text))
+        if embedding is None:
+            embedding = embed_text(text)
         if not any(embedding):
             warnings.append(f"SEMANTIC_STORE_SKIP_EMPTY_EMBEDDING:chunk_id={chunk['chunk_id']}")
             continue
@@ -186,40 +206,99 @@ def get_semantic_store_status(chunks: list[dict[str, Any]], cfg: Settings = sett
     }
 
 
-def query_semantic_store(query: str, store: dict[str, Any], *, top_k: int) -> list[dict[str, Any]]:
+class PreparedSemanticStore:
+    """The parts of a semantic store every query needs, computed once per store instead of once per question:
+    each usable entry's chunk, embedding as a sparse dict, and token sets, plus search-token document frequencies and
+    an inverted index from each search token to the ascending positions of the usable entries that have it.
+    The values and their order are exactly what the per-query loop used to build."""
+
+    def __init__(self, store: dict[str, Any]) -> None:
+        entries = [entry for entry in store.get("entries", []) if isinstance(entry, dict)]
+        self.entry_count = len(entries)
+        frequency: dict[str, int] = {}
+        for entry in entries:
+            search_tokens = entry.get("search_tokens", entry.get("tokens", []))
+            if not isinstance(search_tokens, list):
+                continue
+            for token in set(search_tokens):
+                frequency[str(token)] = frequency.get(str(token), 0) + 1
+        self.search_document_frequency = frequency
+        usable: list[tuple[dict[str, Any], dict[str, float], set[Any], set[Any]]] = []
+        for entry in entries:
+            chunk = entry.get("chunk")
+            embedding = entry.get("embedding")
+            tokens = entry.get("tokens", [])
+            search_tokens = entry.get("search_tokens", tokens)
+            if not isinstance(chunk, dict) or not isinstance(embedding, list):
+                continue
+            if not isinstance(tokens, list) or not isinstance(search_tokens, list):
+                continue
+            usable.append(
+                (chunk, {str(index): float(value) for index, value in enumerate(embedding) if value}, set(search_tokens), set(tokens))
+            )
+        self.entries = usable
+        building: dict[Any, list[int]] = {}
+        for position, (_, _, search_tokens, _) in enumerate(usable):
+            for token in search_tokens:
+                building.setdefault(token, []).append(position)
+        self.postings = {token: tuple(positions) for token, positions in building.items()}
+
+    def candidates(self, search_tokens: set[str]) -> list[int]:
+        """Positions of the entries sharing a search token with the query, ascending. An entry with none has no
+        matched terms and is skipped by the query loop, so scoring only these gives the same results."""
+        found: set[int] = set()
+        for token in search_tokens:
+            positions = self.postings.get(token)
+            if positions:
+                found.update(positions)
+        return sorted(found)
+
+
+_LOADED_STORE: dict[str, tuple[tuple[int, int, int], dict[str, Any], PreparedSemanticStore]] = {}
+_LOADED_STORE_LOCK = threading.Lock()
+
+
+def load_semantic_store_prepared(cfg: Settings = settings) -> tuple[dict[str, Any], PreparedSemanticStore] | None:
+    """load_semantic_store plus its prepared form, parsed once per version of the file (keyed on inode, mtime and
+    size; build_semantic_store replaces the file atomically, so a rebuild is loaded again)."""
+    path = semantic_store_path(cfg)
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    with _LOADED_STORE_LOCK:
+        cached = _LOADED_STORE.get(str(path))
+    if cached is not None and cached[0] == key:
+        return cached[1], cached[2]
+    store = load_semantic_store(cfg)
+    if store is None:
+        return None
+    prepared = PreparedSemanticStore(store)
+    with _LOADED_STORE_LOCK:
+        _LOADED_STORE[str(path)] = (key, store, prepared)
+    return store, prepared
+
+
+def query_semantic_store(
+    query: str, store: dict[str, Any], *, top_k: int, prepared: PreparedSemanticStore | None = None
+) -> list[dict[str, Any]]:
+    prepared = prepared or PreparedSemanticStore(store)
     query_embedding = embed_text(query)
+    query_vector = {str(index): value for index, value in enumerate(query_embedding) if value}
     q_tokens = set(tokenize(query))
     q_search_tokens = set(semantic_search_tokens(query))
-    entries = [entry for entry in store.get("entries", []) if isinstance(entry, dict)]
-    search_document_frequency: dict[str, int] = {}
-    for entry in entries:
-        search_tokens = entry.get("search_tokens", entry.get("tokens", []))
-        if not isinstance(search_tokens, list):
-            continue
-        for token in set(search_tokens):
-            search_document_frequency[str(token)] = search_document_frequency.get(str(token), 0) + 1
-    query_weight_total = sum(
-        1 / max(1, search_document_frequency.get(token, len(entries) + 1))
-        for token in q_search_tokens
-    )
+    search_document_frequency = prepared.search_document_frequency
+    absent = prepared.entry_count + 1
+    query_weight_total = sum(1 / max(1, search_document_frequency.get(token, absent)) for token in q_search_tokens)
     scored: list[dict[str, Any]] = []
-    for entry in entries:
-        chunk = entry.get("chunk")
-        embedding = entry.get("embedding")
-        tokens = entry.get("tokens", [])
-        search_tokens = entry.get("search_tokens", tokens)
-        if not isinstance(chunk, dict) or not isinstance(embedding, list):
-            continue
-        if not isinstance(tokens, list) or not isinstance(search_tokens, list):
-            continue
-        matched_terms = sorted(q_search_tokens.intersection(set(search_tokens)))
+    for position in prepared.candidates(q_search_tokens):
+        chunk, embedding, search_tokens, tokens = prepared.entries[position]
+        matched_terms = sorted(q_search_tokens.intersection(search_tokens))
         if not matched_terms:
             continue
-        semantic_score = cosine_similarity(
-            {str(index): value for index, value in enumerate(query_embedding) if value},
-            {str(index): float(value) for index, value in enumerate(embedding) if value},
-        )
-        matched_term_weight = sum(1 / max(1, search_document_frequency.get(term, len(entries) + 1)) for term in matched_terms)
+        semantic_score = cosine_similarity(query_vector, embedding)
+        matched_term_weight = sum(1 / max(1, search_document_frequency.get(term, absent)) for term in matched_terms)
         matched_term_score = matched_term_weight / max(query_weight_total, 1)
         score = (SEMANTIC_VECTOR_WEIGHT * semantic_score) + (SEMANTIC_MATCHED_TERM_WEIGHT * matched_term_score)
         if score < MIN_SEMANTIC_SCORE:
@@ -230,7 +309,7 @@ def query_semantic_store(query: str, store: dict[str, Any], *, top_k: int) -> li
         item["matched_term_score"] = round(matched_term_score, 6)
         item["retrieval_strategy"] = STORE_VERSION
         item["matched_terms"] = matched_terms[:20]
-        item["exact_matched_terms"] = sorted(q_tokens.intersection(set(tokens)))[:20]
+        item["exact_matched_terms"] = sorted(q_tokens.intersection(tokens))[:20]
         scored.append(item)
     return sorted(
         scored,

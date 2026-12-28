@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +27,11 @@ sys.path.insert(0, str(ROOT))
 
 from backend.app.release_receipts import write_release_receipt
 from backend.app.security_gates import (
+    judge_python_audit,
     listening_addresses,
     lock_integrity,
     loopback_only,
+    native_engine_sbom,
     npm_sbom,
     python_sbom,
     scan_evidence_secret_fields,
@@ -36,11 +39,13 @@ from backend.app.security_gates import (
     shell_true_uses,
     static_security_findings,
     triage_findings,
+    unexpired_dispositions,
     xml_amplification_protected,
 )
 
 LOCK = ROOT / "packaging" / "macos" / "requirements-macos-arm64.lock"
 PACKAGE_LOCK = ROOT / "frontend" / "package-lock.json"
+ENGINE_MANIFEST = ROOT / "packaging" / "engine" / "llama-cpp.json"
 DISPOSITIONS = ROOT / "_architecture" / "release" / "security" / "static_security_dispositions_v1.json"
 STATIC_TARGETS = ["backend/app", "packaging", "scripts"]
 SECURITY_REGRESSIONS = [
@@ -100,15 +105,9 @@ def python_vulnerability_gate(out: Path, dispositions: dict[str, Any]) -> dict[s
     except json.JSONDecodeError:
         return gate("python_vulnerabilities", False, f"pip-audit produced no report: {proc.stderr.strip()[-400:]}")
     (out / "pip-audit-macos-lock.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    accepted = {row["id"] for row in dispositions.get("vulnerability_dispositions", [])}
-    found = [
-        {"package": dep["name"], "version": dep["version"], "id": vuln["id"], "fix_versions": vuln.get("fix_versions", [])}
-        for dep in report.get("dependencies", [])
-        for vuln in dep.get("vulns", [])
-    ]
-    unresolved = [row for row in found if row["id"] not in accepted]
-    audited = len(report.get("dependencies", []))
-    return gate("python_vulnerabilities", not unresolved and audited > 0, {"audited": audited, "known": found, "unresolved": unresolved})
+    judged = judge_python_audit(report, dispositions.get("vulnerability_dispositions", []), today=datetime.now(UTC).date())
+    ok = judged.pop("ok")
+    return gate("python_vulnerabilities", ok, judged)
 
 
 def npm_vulnerability_gate(out: Path, dispositions: dict[str, Any]) -> dict[str, Any]:
@@ -119,7 +118,7 @@ def npm_vulnerability_gate(out: Path, dispositions: dict[str, Any]) -> dict[str,
         return gate("npm_vulnerabilities", False, f"npm audit produced no report: {proc.stderr.strip()[-400:]}")
     (out / "npm-audit-frontend.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     counts = report.get("metadata", {}).get("vulnerabilities", {})
-    accepted = {row["id"] for row in dispositions.get("vulnerability_dispositions", [])}
+    accepted = {row["id"] for row in unexpired_dispositions(dispositions.get("vulnerability_dispositions", []), datetime.now(UTC).date())}
     unresolved = sorted(name for name in report.get("vulnerabilities", {}) if f"npm:{name}" not in accepted)
     return gate("npm_vulnerabilities", not unresolved, {"counts": counts, "unresolved": unresolved})
 
@@ -194,6 +193,10 @@ def main() -> int:
     boms = {
         "python_macos_arm64": ("sbom-python-macos-arm64.cdx.json", python_sbom(LOCK, root=ROOT, app_version=version)),
         "gui_bundle": ("sbom-gui.cdx.json", npm_sbom(PACKAGE_LOCK, root=ROOT, runtime_roots=["react", "react-dom"], app_version=version)),
+        "model_engine_macos_arm64": (
+            "sbom-model-engine-macos-arm64.cdx.json",
+            native_engine_sbom(ENGINE_MANIFEST, target="macos-arm64", root=ROOT, app_version=version),
+        ),
     }
     sbom_rows: dict[str, dict[str, Any]] = {}
     for key, (name, bom) in boms.items():

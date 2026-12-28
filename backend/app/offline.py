@@ -151,6 +151,29 @@ def build_offline_manifest(*, system_offline: bool = False, cfg: Settings = sett
                 independence_actions=actions,
             )
         )
+    # Not a tool: only the operator starts a pull, from the command line or the authenticated API.
+    rows.append(
+        _row(
+            "models.pull",
+            "Download a GGUF model from Hugging Face into the model store, when the operator asks",
+            True,
+            None,
+            True,
+            system_offline,
+            independence_actions=(KEEP_EXPLICIT_NETWORK_GATE,),
+        )
+    )
+    # Not a tool either: a separate loopback listener the operator starts, for other applications on this computer.
+    rows.append(
+        _row(
+            "models.api",
+            "Serve models in the model store to other applications on this computer (model API, off unless started)",
+            False,
+            None,
+            True,
+            system_offline,
+        )
+    )
     for tool in TOOL_REGISTRY.values():
         dependency_kind, dependency = _TOOL_LOCAL_DEPENDENCIES.get(tool.name, (None, None))
         present = _dependency_present(dependency_kind, dependency)
@@ -174,7 +197,11 @@ def build_offline_manifest(*, system_offline: bool = False, cfg: Settings = sett
     for provider in list_model_providers(cfg):
         remote = provider.get("locality") == "remote"
         local_server = provider["name"] == "openai_compatible_local"
-        if local_server:
+        if provider["name"] == "builtin_engine":
+            dependency, dependency_kind = "built-in model engine and a model in the model store", "local_service"
+            present = provider["status"] == "MODEL_PROVIDER_READY"
+            actions = (OPTIONAL_LOCAL_ENGINE,)
+        elif local_server:
             dependency, dependency_kind = "local model server", "local_service"
             present = provider["status"] == "MODEL_PROVIDER_READY"
             actions = (OPTIONAL_LOCAL_ENGINE,)

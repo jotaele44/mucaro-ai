@@ -10,7 +10,9 @@ from .db import ensure_db, upsert_payload
 from .exports import export_answer_trace
 from .ingestion import get_chunks
 from .injection_guard import scan_chunks, scan_text
+from .memory import active_memory_context
 from .memory_policy import MemorySelectionError, select_memory_context
+from .projects import project_context_items
 from .model_failover import FailoverPolicy, run_with_failover
 from .model_router import ModelProviderError, generate_answer, model_provider_status
 from .model_routing_policy import ModelRoutingError, plan_model_route
@@ -45,6 +47,7 @@ def answer_question(
     failover_policy: FailoverPolicy | None = None,
     allow_ungrounded: bool = False,
     answer_override: dict[str, Any] | None = None,
+    attachments: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Answer from local sources.
 
@@ -79,7 +82,7 @@ def answer_question(
     try:
         memory_selection = select_memory_context(
             cfg,
-            items=memory_context,
+            items=memory_context if memory_context is not None else _memory_items(cfg, conversation_scope_id),
             conversation_scope_id=conversation_scope_id,
         )
     except MemorySelectionError as exc:
@@ -208,6 +211,7 @@ def answer_question(
                 on_text_delta=stream_callback,
                 cfg=cfg,
                 **({"ungrounded": True} if ungrounded else {}),
+                **({"attachments": attachments} if attachments else {}),
             )
         except ModelProviderError as exc:
             # Once text reaches the caller, another attempt would duplicate user-visible output.
@@ -318,6 +322,10 @@ def answer_question(
         },
         "created_at": utc_now(),
     }
+    if attachments and attachments.get("attachments"):
+        # What the message carried. Attachments are context, never evidence (see citations.validate_citations).
+        answer_trace["attachment_ids"] = [row["attachment_id"] for row in attachments["attachments"]]
+        answer_trace["validation_flags"] = sorted(set(answer_trace["validation_flags"]) | set(attachments.get("flags") or []))
     if answer_override is not None:
         answer_trace["prompt_template_id"] = "agent_tools_v1"
         answer_trace["agent"] = answer_override.get("agent") or {}
@@ -329,6 +337,11 @@ def answer_question(
     if persist:
         upsert_payload("runs", "run_id", answer_trace, cfg.sqlite_path)
     return answer_trace
+
+
+def _memory_items(cfg: Settings, conversation_scope_id: str | None) -> list[dict[str, Any]]:
+    """Saved memory plus, for a chat that belongs to a project, that project's instructions."""
+    return [*active_memory_context(cfg), *project_context_items(conversation_scope_id, cfg)]
 
 
 def _elapsed_ms(started: float) -> float:
@@ -351,7 +364,7 @@ def agent_context(
         return {"status": retrieval["status"], "retrieved_chunks": [], "memory_context": []}
     retrieved = [] if retrieval["status"] in NO_EVIDENCE_STATUSES else retrieval["retrieved_chunks"]
     try:
-        memory = select_memory_context(cfg, items=None, conversation_scope_id=conversation_scope_id)["selected"]
+        memory = select_memory_context(cfg, items=_memory_items(cfg, conversation_scope_id), conversation_scope_id=conversation_scope_id)["selected"]
     except MemorySelectionError as exc:
         return {"status": exc.status, "retrieved_chunks": [], "memory_context": []}
     return {"status": "AGENT_CONTEXT_OK", "retrieved_chunks": retrieved, "memory_context": memory}

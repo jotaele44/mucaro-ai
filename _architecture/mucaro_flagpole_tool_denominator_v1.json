@@ -98,6 +98,7 @@
     }
   ],
   "supporting_tools": [
+    "agent.delegate",
     "coding.exec",
     "coding.pr_request",
     "coding.push",
@@ -109,6 +110,7 @@
     "github.pr_view",
     "github.prs_list",
     "memory.list",
+    "mcp.call",
     "ocr.analyze_image",
     "product.audit",
     "repo.clone",

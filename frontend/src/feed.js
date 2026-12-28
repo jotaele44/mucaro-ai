@@ -6,19 +6,22 @@ export const STATE_LABEL = {
   RUNNING: "Working",
   AWAITING_APPROVAL: "Waiting for your approval",
   AWAITING_INPUT: "Waiting for your answer",
+  PAUSED: "Paused",
   COMPLETED: "Done",
   FAILED: "Failed",
   CANCELLED: "Cancelled",
   INTERRUPTED: "Stopped",
 };
 
-export const ACTIVE_STATES = new Set(["QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT"]);
+export const ACTIVE_STATES = new Set(["QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED"]);
 export const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"]);
 
 export function deriveRun(run, events) {
   const view = {
     runId: run.run_id,
+    conversationId: run.conversation_id,
     prompt: run.prompt,
+    attachments: run.attachments || [],
     mode: run.mode,
     state: run.state,
     version: run.version,
@@ -27,6 +30,8 @@ export function deriveRun(run, events) {
     route: null,
     agentStep: null,
     calls: new Map(),
+    // Subagents the model started inside this run, by number; their actions are in `calls` with `subagent` set.
+    subagents: new Map(),
     approvals: [],
     question: null,
     questionResolution: null,
@@ -43,9 +48,12 @@ export function deriveRun(run, events) {
     notes: [],
     lastSeq: 0,
   };
-  for (const event of events) {
+  const seen = new Set();
+  for (const event of [...events].sort((a,b)=>a.seq-b.seq)) {
+    if (Number.isInteger(event.seq)) { if (seen.has(event.seq)) continue; seen.add(event.seq); }
     view.lastSeq = Math.max(view.lastSeq, event.seq);
     const data = event.data || {};
+    view.lastActivity = event.type;
     switch (event.type) {
       case "plan":
         view.plan = data;
@@ -56,6 +64,20 @@ export function deriveRun(run, events) {
       case "agent_step":
         view.agentStep = data;
         break;
+      case "subagent": {
+        const previous = view.subagents.get(data.n) || { n: data.n, toolCallIds: [] };
+        view.subagents.set(data.n, {
+          ...previous,
+          childId: data.child_id,
+          status: data.status === "STARTED" || data.status === "STEP" ? "RUNNING" : data.status,
+          task: data.task_preview ?? previous.task,
+          step: data.step ?? data.steps ?? previous.step ?? 0,
+          maxSteps: data.max_steps ?? previous.maxSteps,
+          toolCallIds: [...new Set([...previous.toolCallIds, ...(data.tool_call_ids || [])])],
+          answer: data.answer_preview ?? previous.answer,
+        });
+        break;
+      }
       case "tool_call":
       case "retry_requested":
         view.calls.set(data.tool_call_id, { ...view.calls.get(data.tool_call_id), ...data });
@@ -94,6 +116,9 @@ export function deriveRun(run, events) {
         break;
       case "error":
         view.error = data;
+        break;
+      case "cancelled":
+        view.cancelled = true;
         break;
       case "interrupted":
         view.interrupted = data;

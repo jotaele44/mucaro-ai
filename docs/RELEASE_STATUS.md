@@ -10,15 +10,15 @@ This block is generated from the ledgers in `_architecture/release/` by
 fails when it drifts from the computed state. Older sections below are
 historical and are not the current verdict.
 
-Requirement denominator: 139 (arithmetic closes: yes).
+Requirement denominator: 145 (arithmetic closes: yes).
 
 | State | Requirements |
 | --- | ---: |
-| PASS | 80 |
+| PASS | 84 |
 | FAIL | 0 |
-| OPEN | 31 |
+| OPEN | 37 |
 | BLOCKED | 5 |
-| PROVISIONAL | 22 |
+| PROVISIONAL | 18 |
 | NOT_APPLICABLE | 1 |
 
 | Terminal-rule condition | Holds |
@@ -38,8 +38,8 @@ Residue:
 - fail (0): none
 - blocked (4): `MATRIX-018`, `TGT-001`, `TGT-026`, `TGT-028`
 - externally blocked (1): `TGT-027`
-- provisional (22): `GOAL-001`, `GOAL-002`, `INV-004`, `INV-007`, `INV-018`, `INV-022`, `MATRIX-005`, `MATRIX-006`, `MATRIX-008`, `MATRIX-009`, `MATRIX-015`, `MATRIX-019`, `MATRIX-020`, `MOB-F01`, `MOB-F20`, `SD-012`, `TGT-004`, `TGT-005`, `TGT-007`, `TGT-008`, `TGT-024`, `TGT-036`
-- open (31): 31 requirements (see `mucaro release scope status`)
+- provisional (18): `GOAL-001`, `INV-007`, `INV-018`, `INV-022`, `MATRIX-005`, `MATRIX-006`, `MATRIX-008`, `MATRIX-009`, `MATRIX-015`, `MATRIX-019`, `MATRIX-020`, `MOB-F01`, `SD-012`, `TGT-004`, `TGT-005`, `TGT-007`, `TGT-024`, `TGT-036`
+- open (37): 37 requirements (see `mucaro release scope status`)
 - active blockers: `BLK-PHYS-001`, `BLK-SIGN-001`, `BLK-WEB-001`
 - unresolved material contradictions: none
 - open specification bindings: none

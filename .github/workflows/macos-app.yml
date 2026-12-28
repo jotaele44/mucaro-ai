@@ -17,6 +17,7 @@ on:
       - "frontend/**"
       - "schemas/**"
       - "packaging/macos/**"
+      - "packaging/engine/**"
       - "scripts/build_macos_app.py"
       - "scripts/verify_macos_app.py"
       - "pyproject.toml"
@@ -64,7 +65,7 @@ jobs:
         run: |
           ZIP="$(ls "$RUNNER_TEMP"/macos-app/Mucaro-AI-*-macos-arm64.zip)"
           "$RUNNER_TEMP/build-venv/bin/python" scripts/verify_macos_app.py \
-            --zip "$ZIP" --head "$HEAD_SHA" --output "$RUNNER_TEMP/macos-e2e/e2e_receipt.json"
+            --zip "$ZIP" --head "$HEAD_SHA" --fetch-engine-model --output "$RUNNER_TEMP/macos-e2e/e2e_receipt.json"
       - name: Collect receipts
         if: always()
         run: |

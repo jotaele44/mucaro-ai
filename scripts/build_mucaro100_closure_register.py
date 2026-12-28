@@ -21,6 +21,7 @@ from backend.app.denominator_audit import (
     audit_current_denominator_state,
     load_denominator_events,
 )
+from backend.app.mucaro_100 import RELEASE_APPLICABLE_TOTAL, RELEASE_DENOMINATOR_TOTAL
 from backend.app.program_denominator import load_denominator
 
 
@@ -66,8 +67,8 @@ def build_register() -> dict[str, Any]:
 
     if len(f) != 100 or set(f) != set(p):
         raise ValueError("100-row capability identity is not conserved")
-    if len(r) != 139 or set(r) != set(s):
-        raise ValueError("139-row release identity is not conserved")
+    if len(r) != RELEASE_DENOMINATOR_TOTAL or set(r) != set(s):
+        raise ValueError(f"{RELEASE_DENOMINATOR_TOTAL}-row release identity is not conserved")
     if len(b) != 6:
         raise ValueError("blocker universe differs from frozen six")
     if len(events) != len(projection.get("applied_events", [])):
@@ -130,7 +131,7 @@ def build_register() -> dict[str, Any]:
 
     cap_states = Counter(x["projected_state"] for x in capability_rows)
     rel_states = Counter(x["state"] for x in release_rows)
-    if sum(cap_states.values()) != 100 or sum(rel_states.values()) != 139:
+    if sum(cap_states.values()) != 100 or sum(rel_states.values()) != RELEASE_DENOMINATOR_TOTAL:
         raise ValueError("state arithmetic does not close")
 
     return {
@@ -152,8 +153,8 @@ def build_register() -> dict[str, Any]:
             "requirements": capability_rows,
         },
         "release_acceptance": {
-            "total": 139,
-            "applicable": 138,
+            "total": RELEASE_DENOMINATOR_TOTAL,
+            "applicable": RELEASE_APPLICABLE_TOTAL,
             "not_applicable": 1,
             "counts": dict(sorted(rel_states.items())),
             "non_pass_applicable_count": sum(

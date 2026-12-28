@@ -9,6 +9,7 @@ from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_VERSION = "mucaro-shadow-vector-evidence/1.0"
+STANDING_SCHEMA_VERSION = "mucaro-shadow-standing-evidence/1.0"
 EXECUTION_RECEIPT_SCHEMA_VERSION = "mucaro-shadow-execution-receipt/1.0"
 TERMINAL_STATES = {"PASS", "NOT_APPLICABLE", "BLOCKED", "UNRESOLVED"}
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -195,6 +196,57 @@ def validate_manifest(
         )
 
     return normalized
+
+
+def bind_standing_evidence(payload: object, *, base_sha: str, checkpoint_sha: str) -> dict[str, object]:
+    """Turn the standing vector tests into a manifest for one exact base and checkpoint."""
+    if not isinstance(payload, dict) or payload.get("schema_version") != STANDING_SCHEMA_VERSION:
+        raise ShadowEvidenceError(f"standing evidence schema_version must be {STANDING_SCHEMA_VERSION}")
+    rows = payload.get("vectors")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ShadowEvidenceError("standing evidence vectors must be a list of objects")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "base_sha": base_sha,
+        "checkpoint_sha": checkpoint_sha,
+        "vectors": [
+            {
+                "vector": row.get("vector"),
+                "state": "PASS",  # provisional on execution: the runner fails the vector unless its test passes
+                "rationale": row.get("rationale"),
+                "evidence": [
+                    {
+                        "evidence_id": f"standing-{row.get('vector')}",
+                        "kind": "CHECKPOINT_TEST",
+                        "path": row.get("path"),
+                        "selector": row.get("test"),
+                    }
+                ],
+            }
+            for row in rows
+        ],
+    }
+
+
+def load_standing_evidence(
+    path: str,
+    *,
+    base_sha: str,
+    checkpoint_sha: str,
+    required_vectors: Iterable[str],
+) -> dict[str, dict[str, object]]:
+    """Read the standing evidence as committed at the checkpoint, bind it, and validate it like any manifest."""
+    try:
+        payload = json.loads(_git_show_text(checkpoint_sha, path))
+    except json.JSONDecodeError as exc:
+        raise ShadowEvidenceError(f"unable to read standing evidence {path}: {exc}") from exc
+    return validate_manifest(
+        bind_standing_evidence(payload, base_sha=base_sha, checkpoint_sha=checkpoint_sha),
+        base_sha=base_sha,
+        checkpoint_sha=checkpoint_sha,
+        required_vectors=required_vectors,
+        require_execution_receipt=False,
+    )
 
 
 def load_manifest(

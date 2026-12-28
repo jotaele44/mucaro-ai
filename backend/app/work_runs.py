@@ -10,6 +10,7 @@ States::
     QUEUED -> RUNNING -> (AWAITING_APPROVAL | AWAITING_INPUT) -> RUNNING
            -> COMPLETED | FAILED | INTERRUPTED
     QUEUED -> CANCELLED
+    RUNNING | AWAITING_APPROVAL | AWAITING_INPUT -> PAUSED -> (the state it was paused from)
 
 Guarantees (MOB F02-F04, F07-F09, F13-F16, F18; TGT-014, TGT-018):
 
@@ -34,10 +35,12 @@ Guarantees (MOB F02-F04, F07-F09, F13-F16, F18; TGT-014, TGT-018):
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from .chat_directives import (
@@ -58,7 +61,9 @@ from .error_categories import classify_error
 from .execution_records import build_run_manifest
 from . import agent_loop
 from .narration_check import NARRATION_WARNING, narration_conflicts
-from .model_router import MODEL_PROVIDER_SPECS, ModelProviderError, generate_turn, supports_tool_calls
+from .attachments import MAX_ATTACHMENTS_PER_MESSAGE, AttachmentError, get_attachment, model_blocks, reference_block
+from .model_router import MODEL_PROVIDER_SPECS, ModelProviderError, context_tokens_for, generate_turn, supports_tool_calls
+from .mcp_servers import agent_tools as mcp_agent_tools
 from .model_routing_policy import ModelRoutingError, plan_model_route
 from .next_vector import STATUS_ABSENT as NEXT_VECTOR_ABSENT
 from .next_vector import STATUS_ECHO as NEXT_VECTOR_ECHO
@@ -92,8 +97,11 @@ from .tools import (
 )
 from .utils import stable_id, utc_now
 
-RUN_STATES = ("QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED")
-ACTIVE_STATES = {"RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT"}
+RUN_STATES = ("QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED", "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED")
+# A paused run keeps its conversation's one active slot, so later messages stay queued behind it in order.
+ACTIVE_STATES = {"RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED"}
+WAITING_STATES = {"AWAITING_APPROVAL", "AWAITING_INPUT"}
+RETRYABLE_STATES = {"FAILED", "INTERRUPTED", "CANCELLED"}
 TERMINAL_STATES = {"COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"}
 MODES = {
     "plan": "Show the plan and proposed actions; execute nothing.",
@@ -104,8 +112,9 @@ EVENT_TYPES = {
     "queued", "run_started", "route", "plan", "tool_call", "approval_request", "tool_started", "tool_result",
     "tool_summary", "question", "question_resolved", "retry_requested", "user_note", "retrieval", "text_delta",
     "citation", "artifact", "warning", "error", "interrupted", "cancelled", "final", "agent_step", "context",
-    "next_vector",
+    "next_vector", "subagent", "paused", "resumed",
 }
+FINISHED_CALL_STATES = {"EXECUTED", "FAILED", "DENIED", "CANCELLED", "INTERRUPTED"}
 MAX_PROMPT_CHARS = 20_000
 TEXT_DELTA_CHARS = 160
 
@@ -130,6 +139,39 @@ _CONVERSATION_DISPATCH_LOCK = threading.Lock()
 # waiting out their poll interval; writers in other processes are still seen by the poll.
 _EVENTS_COMMITTED = threading.Condition()
 _COMMIT_GENERATION = [0]
+# Async streams register here so a commit wakes them on their own event loop without holding a thread.
+_ASYNC_WAITERS: set[_AsyncCommitWaiter] = set()
+_ASYNC_WAITERS_GUARD = threading.Lock()
+
+
+class _AsyncCommitWaiter:
+    """An asyncio.Event that a commit in any thread sets through its loop's call_soon_threadsafe."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.event = asyncio.Event()
+        with _ASYNC_WAITERS_GUARD:
+            _ASYNC_WAITERS.add(self)
+
+    def close(self) -> None:
+        with _ASYNC_WAITERS_GUARD:
+            _ASYNC_WAITERS.discard(self)
+
+    async def wait(self, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(self.event.wait(), timeout=timeout)
+        except TimeoutError:
+            pass
+
+
+def _wake_async_waiters() -> None:
+    with _ASYNC_WAITERS_GUARD:
+        waiters = list(_ASYNC_WAITERS)
+    for waiter in waiters:
+        try:
+            waiter.loop.call_soon_threadsafe(waiter.event.set)
+        except RuntimeError:  # loop already closed; the stream's finally will unregister it
+            pass
 
 
 class RunError(RuntimeError):
@@ -185,6 +227,7 @@ _MANIFEST_STATE = {
     "RUNNING": "EXECUTING",
     "AWAITING_APPROVAL": "READY_FOR_APPROVAL",
     "AWAITING_INPUT": "BLOCKED",
+    "PAUSED": "BLOCKED",
     "COMPLETED": "COMPLETE",
     "FAILED": "FAILED",
     "CANCELLED": "BLOCKED",
@@ -296,6 +339,7 @@ class _Tx:
             with _EVENTS_COMMITTED:
                 _COMMIT_GENERATION[0] += 1
                 _EVENTS_COMMITTED.notify_all()
+            _wake_async_waiters()
 
 
 def get_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
@@ -338,8 +382,16 @@ def summarize_run(run: dict[str, Any], cfg: Settings = settings) -> dict[str, An
         "finished_at": run.get("finished_at"),
         "outcome": run.get("outcome"),
         "error": run.get("error"),
+        "pause_requested": bool(run.get("pause_requested")) and run["state"] == "RUNNING",
+        "paused_from": run.get("paused_from"),
+        "paused_at": run.get("paused_at"),
+        "retry_of": run.get("retry_of"),
         "context_usage": run.get("context_usage"),
         "tool_summary": summarize_tool_calls(calls),
+        # Subagents this run started: number, state, steps and how many actions each proposed; never the task text.
+        "subagents": [{"n": child["n"], "status": child.get("status"), "steps": child.get("step", 0),
+                       "tool_calls": len(child.get("proposed_call_ids") or [])}
+                      for child in (run.get("agent") or {}).get("children") or []],
         "event_count": int(count),
         "queue_seq": run["queue_seq"],
     }
@@ -348,6 +400,7 @@ def summarize_run(run: dict[str, Any], cfg: Settings = settings) -> dict[str, An
 def list_runs(
     *,
     conversation_id: str | None = None,
+    conversation_ids: list[str] | None = None,
     states: list[str] | None = None,
     limit: int = 20,
     before_seq: int | None = None,
@@ -359,6 +412,9 @@ def list_runs(
     if conversation_id:
         clauses.append("conversation_id = ?")
         params.append(conversation_id)
+    if conversation_ids is not None:
+        clauses.append(f"conversation_id IN ({','.join('?' for _ in conversation_ids)})" if conversation_ids else "0")
+        params.extend(conversation_ids)
     if states:
         clauses.append(f"state IN ({','.join('?' for _ in states)})")
         params.extend(states)
@@ -400,7 +456,7 @@ def conversation_activity(cfg: Settings = settings) -> dict[str, dict[str, Any]]
     with get_connection(cfg.sqlite_path) as conn:
         counts = conn.execute(
             "SELECT conversation_id, state, COUNT(*) AS n FROM work_runs "
-            "WHERE state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') "
+            "WHERE state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') "
             "AND conversation_id IN (SELECT conversation_id FROM conversations) GROUP BY conversation_id, state"
         ).fetchall()
         finished = conn.execute(
@@ -526,6 +582,8 @@ def submit_message(
     interrupt: bool = False,
     dismiss_pending_question: bool = False,
     require_idle: bool = False,
+    attachment_ids: list[str] | None = None,
+    retry_of: str | None = None,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
     ensure_db(cfg.sqlite_path)
@@ -538,6 +596,17 @@ def submit_message(
         raise RunError("ERROR_RUN_MODE_INVALID", f"Mode must be one of {sorted(MODES)}.")
     if get_conversation(conversation_id, cfg) is None:
         raise RunError("ERROR_CONVERSATION_NOT_FOUND", conversation_id)
+    wanted = list(dict.fromkeys(attachment_ids or []))
+    if len(wanted) > MAX_ATTACHMENTS_PER_MESSAGE:
+        raise RunError("ERROR_ATTACHMENT_LIMIT", f"A message can carry up to {MAX_ATTACHMENTS_PER_MESSAGE} files.")
+    carried: list[dict[str, Any]] = []
+    for attachment_id in wanted:
+        # Only files uploaded to this conversation can be attached; an id from another chat is not found.
+        try:
+            meta = get_attachment(conversation_id, str(attachment_id), cfg)
+        except (AttachmentError, OSError, ValueError) as exc:
+            raise RunError("ERROR_ATTACHMENT_NOT_FOUND", f"Attachment not found: {attachment_id}") from exc
+        carried.append({key: meta[key] for key in ("attachment_id", "name", "kind", "media_type", "bytes")})
     if dismiss_pending_question:
         pending = get_pending_interaction(conversation_id, cfg)
         if pending is not None:
@@ -557,7 +626,7 @@ def submit_message(
         if require_idle:
             active = conn.execute(
                 "SELECT run_id FROM work_runs WHERE conversation_id = ? "
-                "AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') LIMIT 1",
+                "AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') LIMIT 1",
                 (conversation_id,),
             ).fetchone()
             if active is not None:
@@ -580,19 +649,23 @@ def submit_message(
             "round": 1,
             "cancel_requested": False,
         }
+        if carried:
+            body["attachments"] = carried
+        if retry_of:
+            body["retry_of"] = retry_of
         body["run_manifest"] = _project_run_manifest({**body, "state": "QUEUED"})
         conn.execute(
             "INSERT INTO work_runs (run_id, conversation_id, queue_seq, state, idempotency_key, version, payload_json) VALUES (?, ?, ?, 'QUEUED', ?, 1, ?)",
             (run_id, conversation_id, queue_seq, idempotency_key, json.dumps(body, ensure_ascii=False, sort_keys=True)),
         )
         position = conn.execute(
-            "SELECT COUNT(*) AS n FROM work_runs WHERE conversation_id = ? AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') AND queue_seq < ?",
+            "SELECT COUNT(*) AS n FROM work_runs WHERE conversation_id = ? AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') AND queue_seq < ?",
             (conversation_id, queue_seq),
         ).fetchone()["n"]
-        _emit(conn, run_id, "queued", {"mode": mode, "ahead": int(position)})
+        _emit(conn, run_id, "queued", {"mode": mode, "ahead": int(position), **({"retry_of": retry_of} if retry_of else {})})
         if interrupt:
             active = conn.execute(
-                "SELECT * FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT')",
+                "SELECT * FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED')",
                 (conversation_id,),
             ).fetchall()
             interrupt_ids = [row["run_id"] for row in active]
@@ -608,7 +681,7 @@ def _dispatch(conversation_id: str, cfg: Settings) -> str | None:
     """Claim the oldest queued run when the conversation has no active run (exactly-once)."""
     with _CONVERSATION_DISPATCH_LOCK, _Tx(cfg) as conn:
         active = conn.execute(
-            "SELECT 1 FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') LIMIT 1",
+            "SELECT 1 FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') LIMIT 1",
             (conversation_id,),
         ).fetchone()
         if active is not None:
@@ -678,12 +751,99 @@ def stop_run(run_id: str, *, reason: str = "USER_STOP", cfg: Settings = settings
         # Record what was executing when stop was pressed: its side effects may still land (F03).
         run["in_flight_at_stop"] = [call["tool_call_id"] for call in _run_calls(run, cfg) if call["status"] == "RUNNING"]
         _save(conn, run)
-        waiting = state in {"AWAITING_APPROVAL", "AWAITING_INPUT"}
+        waiting = state in WAITING_STATES or state == "PAUSED"
     if waiting:
         # Nothing is executing; finalize now under the run lock.
         _with_run_lock(run_id, lambda: _finalize_interrupt(run_id, cfg))
         _dispatch(run["conversation_id"], cfg)
     return get_run(run_id, cfg)
+
+
+def pause_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
+    """Hold a started run. A run waiting on the person pauses at once; a working run pauses after its current
+    step, so an action that is already executing is never cut off. Nothing is approved or cancelled by pausing."""
+    ensure_db(cfg.sqlite_path)
+    with _Tx(cfg) as conn:
+        run = _load(conn, run_id)
+        state = run["state"]
+        if state in TERMINAL_STATES:
+            raise RunError("ERROR_RUN_ALREADY_FINISHED", f"Run is {state}.")
+        if state == "QUEUED":
+            raise RunError("ERROR_RUN_NOT_STARTED", "A queued message has not started; edit or cancel it instead.")
+        if run.get("cancel_requested"):
+            raise RunError("ERROR_RUN_STOPPING", "The run is already being stopped.")
+        if state in WAITING_STATES:
+            _enter_paused(conn, run)
+        elif state == "RUNNING" and not run.get("pause_requested"):
+            run["pause_requested"] = True
+            run["pause_requested_at"] = utc_now()
+            _save(conn, run)
+    return get_run(run_id, cfg)
+
+
+def _enter_paused(conn: Any, run: dict[str, Any]) -> None:
+    run["paused_from"] = run["state"]
+    run["state"] = "PAUSED"
+    run["paused_at"] = utc_now()
+    run["pause_requested"] = False
+    _save(conn, run)
+    _emit(conn, run["run_id"], "paused", {"from": run["paused_from"]})
+
+
+def _apply_pause(run_id: str, cfg: Settings) -> bool:
+    """Carry out a requested pause between steps. True when the run is paused and must not be advanced."""
+    with _Tx(cfg) as conn:
+        run = _load(conn, run_id)
+        if run["state"] == "PAUSED":
+            return True
+        if not run.get("pause_requested") or run.get("cancel_requested"):
+            return False
+        if run["state"] in TERMINAL_STATES or run["state"] == "QUEUED":
+            return False
+        _enter_paused(conn, run)
+        return True
+
+
+def resume_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
+    """Continue a paused run from the state it was paused in. A pause not yet carried out is withdrawn."""
+    ensure_db(cfg.sqlite_path)
+    with _Tx(cfg) as conn:
+        run = _load(conn, run_id)
+        if run["state"] == "RUNNING" and run.get("pause_requested"):
+            run["pause_requested"] = False
+            _save(conn, run)
+            return run
+        if run["state"] != "PAUSED":
+            raise RunError("ERROR_RUN_NOT_PAUSED", f"Only a paused run can be resumed; run is {run['state']}.")
+        restored = run.pop("paused_from", None) or "RUNNING"
+        run["state"] = restored
+        run["pause_requested"] = False
+        run["resumed_at"] = utc_now()
+        _save(conn, run)
+        _emit(conn, run_id, "resumed", {"to": restored})
+    # A decision made while the run was paused (an approval, an answer) is picked up by this pass.
+    _schedule(run_id, cfg)
+    return get_run(run_id, cfg)
+
+
+def retry_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
+    """Send a failed, stopped or cancelled run's message again as a new run in the same chat.
+
+    Nothing from the earlier run is replayed: every action is proposed and approved afresh. Asking twice for
+    the same run returns the first retry instead of starting a second one."""
+    run = get_run(run_id, cfg)
+    if run["state"] not in RETRYABLE_STATES:
+        raise RunError("ERROR_RUN_NOT_RETRYABLE", f"Only a failed, stopped or cancelled run can be retried; run is {run['state']}.")
+    return submit_message(
+        run["conversation_id"],
+        run.get("prompt") or "",
+        mode=run.get("mode") or "ask",
+        options=dict(run.get("options") or {}),
+        idempotency_key=f"retry:{run_id}",
+        attachment_ids=[item["attachment_id"] for item in run.get("attachments") or []],
+        retry_of=run_id,
+        cfg=cfg,
+    )
 
 
 def _finalize_interrupt(run_id: str, cfg: Settings) -> None:
@@ -705,7 +865,13 @@ def _finalize_interrupt(run_id: str, cfg: Settings) -> None:
         run["state"] = "INTERRUPTED"
         run["finished_at"] = utc_now()
         run["outcome"] = run.get("cancel_reason") or "USER_STOP"
+        stopped = [child for child in (run.get("agent") or {}).get("children") or [] if child.get("status") == "RUNNING"]
+        for child in stopped:
+            child["status"] = "INTERRUPTED"
         _save(conn, run)
+        for child in stopped:
+            _emit(conn, run_id, "subagent", {"child_id": child["child_id"], "n": child["n"], "status": "INTERRUPTED",
+                                             "steps": child.get("step", 0), "tool_call_ids": list(child.get("proposed_call_ids") or [])})
         _emit(conn, run_id, "interrupted", {
             "reason": run["outcome"],
             "cancelled_tool_call_ids": cancelled,
@@ -722,7 +888,7 @@ def _finalize_interrupt(run_id: str, cfg: Settings) -> None:
 
 
 def reconcile_runs_on_startup(cfg: Settings = settings) -> dict[str, Any]:
-    """A RUNNING run at startup lost its executor: record INTERRUPTED; waiting runs stay resumable."""
+    """A RUNNING run at startup lost its executor: record INTERRUPTED; waiting and paused runs stay resumable."""
     ensure_db(cfg.sqlite_path)
     with _Tx(cfg) as conn:
         rows = conn.execute("SELECT * FROM work_runs WHERE state = 'RUNNING'").fetchall()
@@ -788,6 +954,8 @@ def advance_run(run_id: str, cfg: Settings = settings) -> None:
                 again = run_id in _RUN_KICKS
             if not again:
                 break
+        # A step that ended waiting on the person returns without reaching the between-step check.
+        _apply_pause(run_id, cfg)
     finally:
         lock.release()
     run = get_run(run_id, cfg)
@@ -842,7 +1010,7 @@ def _cancel_checkpoint(run_id: str, cfg: Settings) -> bool:
 
 def _advance_once(run_id: str, cfg: Settings) -> None:
     for _ in range(64):  # bounded phase transitions per advance
-        if _cancel_checkpoint(run_id, cfg):
+        if _cancel_checkpoint(run_id, cfg) or _apply_pause(run_id, cfg):
             return
         run = get_run(run_id, cfg)
         phase = run["phase"]
@@ -857,12 +1025,19 @@ def _advance_once(run_id: str, cfg: Settings) -> None:
         elif phase == "agent":
             if not _phase_agent(run, cfg):
                 return
+        elif phase == "subagent":
+            if not _phase_subagent(run, cfg):
+                return
         elif phase == "answer":
             _phase_answer(run, cfg)
         elif phase == "done":
             return
         else:
             raise RunError("ERROR_RUN_PHASE_UNKNOWN", phase)
+    # Budget used up mid-run (a long agent or subagent run): continue in a fresh pass rather than stall.
+    # Every phase still moves toward an end; the agent and subagent step limits bound the total work.
+    with _LOCKS_GUARD:
+        _RUN_KICKS.add(run_id)
 
 
 def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
@@ -885,7 +1060,7 @@ def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
     if directive is not None and not question and not commands:
         question = DIRECTIVE_ONLY_QUESTIONS[run["mode"]]
     plugin_contexts, plugin_warnings = _plugin_contexts(question, cfg) if question else ([], [])
-    started = {"mode": run["mode"], "prompt": run["prompt"]}
+    started = {"mode": run["mode"], "prompt": run["prompt"], "attachments": run.get("attachments") or []}
     if directive is not None:
         started["directive"] = directive
     _emit_only(run_id, cfg, "run_started", started)
@@ -967,8 +1142,14 @@ def _phase_start(run: dict[str, Any], cfg: Settings) -> None:
     _update(run_id, cfg, change, events)
 
 
-def _call_view(call: dict[str, Any]) -> dict[str, Any]:
-    return {
+def _subagent_labels(run: dict[str, Any]) -> dict[str, int]:
+    """Which subagent (by number) proposed each call, so its cards say so."""
+    return {call_id: int(child["n"]) for child in (run.get("agent") or {}).get("children") or []
+            for call_id in child.get("proposed_call_ids") or []}
+
+
+def _call_view(call: dict[str, Any], subagent: int | None = None) -> dict[str, Any]:
+    view = {
         "tool_call_id": call["tool_call_id"],
         "tool_name": call["tool_name"],
         "arguments": call.get("arguments", {}),
@@ -978,12 +1159,15 @@ def _call_view(call: dict[str, Any]) -> dict[str, Any]:
         # "model" when the chat's model proposed the call; the person still decides.
         "requested_by": call.get("requested_by"),
     }
+    if subagent is not None:
+        view["subagent"] = subagent  # a subagent proposed it; the person still decides
+    return view
 
 
-def _result_view(call: dict[str, Any]) -> dict[str, Any]:
+def _result_view(call: dict[str, Any], subagent: int | None = None) -> dict[str, Any]:
     result = call.get("result") or {}
     status = call["status"]
-    view = {**_call_view(call), "result_status": result.get("status")}
+    view = {**_call_view(call, subagent), "result_status": result.get("status")}
     if status in {"FAILED", "INTERRUPTED"}:
         view["error"] = {"status": result.get("status"), "category": classify_error(result.get("status")), "detail": result.get("detail")}
     elif status in {"DENIED", "CANCELLED"}:
@@ -1009,6 +1193,7 @@ def _compact(value: Any, depth: int = 0) -> Any:
 def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
     run_id = run["run_id"]
     calls = _run_calls(run, cfg)
+    labels = _subagent_labels(run)
     pending = [call for call in calls if call["status"] == "PENDING_APPROVAL"]
     if pending:
         new_requests = [call for call in pending if call["tool_call_id"] not in run["approval_requested_ids"]]
@@ -1017,16 +1202,17 @@ def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
             current["state"] = "AWAITING_APPROVAL"
             current["approval_requested_ids"] = sorted(set(current["approval_requested_ids"]) | {call["tool_call_id"] for call in new_requests})
 
-        _update(run_id, cfg, change, [("approval_request", _call_view(call)) for call in new_requests])
+        _update(run_id, cfg, change, [("approval_request", _call_view(call, labels.get(call["tool_call_id"]))) for call in new_requests])
         return False
     if run["state"] != "RUNNING":
         _update(run_id, cfg, lambda current: current.__setitem__("state", "RUNNING"))
     for call in calls:
         if call["status"] != "APPROVED":
             continue
-        if _cancel_checkpoint(run_id, cfg):
+        # Between actions: a stop or a pause takes effect before the next one starts, never during one.
+        if _cancel_checkpoint(run_id, cfg) or _apply_pause(run_id, cfg):
             return False
-        _emit_only(run_id, cfg, "tool_started", _call_view(call))
+        _emit_only(run_id, cfg, "tool_started", _call_view(call, labels.get(call["tool_call_id"])))
         try:
             run_tool_call(call["tool_call_id"], cfg=cfg, executed_by=f"run:{run_id}")
         except ToolRuntimeError:
@@ -1042,7 +1228,7 @@ def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
     failed = [call for call in round_calls if call["status"] in {"FAILED", "INTERRUPTED"}]
     if run.get("agent_round"):
         failed = []  # a failed action the model proposed goes back to the model, not to a question
-    events = [("tool_result", _result_view(call)) for call in unreported]
+    events = [("tool_result", _result_view(call, labels.get(call["tool_call_id"]))) for call in unreported]
     events.append(("tool_summary", {"round": run["round"], **summarize_tool_calls(calls)}))
 
     def record_round(current: dict[str, Any]) -> None:
@@ -1151,6 +1337,25 @@ def _bind_cloned_repository(run: dict[str, Any], call: dict[str, Any], cfg: Sett
     _emit_only(run["run_id"], cfg, "warning", {"status": "NOTE_CHAT_BOUND_TO_CLONED_REPOSITORY", "detail": str(result["repo_root"])})
 
 
+def _run_attachments(run: dict[str, Any], cfg: Settings) -> dict[str, Any] | None:
+    """Model blocks for the files this message carries, sized to the chat model's context. None when there are none."""
+    carried = run.get("attachments") or []
+    if not carried:
+        return None
+    options = run.get("options") or {}
+    try:
+        tokens = context_tokens_for(options.get("model_provider"), cfg)
+    except ModelProviderError:
+        tokens = 8192
+    # Roughly three characters a token, leaving room for sources, history, tools and the answer.
+    budget = max(4000, min(400_000, tokens * 3 - 9000))
+    try:
+        return model_blocks(run["conversation_id"], [row["attachment_id"] for row in carried], cfg,
+                            vision=bool(options.get("vision")), text_budget_chars=budget)
+    except AttachmentError as exc:
+        raise RunError(exc.status, exc.detail) from exc
+
+
 def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     """One agent step: fold finished tool results in, ask the model, and turn its proposals into governed calls.
 
@@ -1164,6 +1369,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     step = int(agent.get("step", 0))
     transcript = list(agent.get("transcript") or [])
     proposed_ids = list(agent.get("proposed_call_ids") or [])
+    children_state = list(agent.get("children") or [])
 
     def leave(reason: str | None = None) -> bool:
         """Hand over to the plain answer step, which reports routing and retrieval problems in its own words."""
@@ -1180,11 +1386,20 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
         by_id = {call["tool_call_id"]: call for call in _run_calls(run, cfg)}
         for item in pending:
             call = by_id.get(item["tool_call_id"])
-            if call is None or call["status"] not in {"EXECUTED", "FAILED", "DENIED", "CANCELLED", "INTERRUPTED"}:
+            if call is None or call["status"] not in FINISHED_CALL_STATES:
                 _update(run_id, cfg, lambda current: current.__setitem__("phase", "tools"))
                 return True
-            transcript.append({"role": "tool", "call_id": item["id"], "name": call["tool_name"],
-                               "content": agent_loop.render_tool_result(call)})
+        children = {child["delegate_call_id"]: child for child in agent.get("children") or []}
+        for item in pending:
+            call = by_id[item["tool_call_id"]]
+            if _is_started_delegate(call) and (children.get(call["tool_call_id"]) or {}).get("status") in {None, "RUNNING"}:
+                # The person allowed a subagent: it works its task before the chat's model sees any result.
+                return _start_subagent(run, call, children.get(call["tool_call_id"]), cfg)
+        for item in pending:
+            call = by_id[item["tool_call_id"]]
+            child = children.get(call["tool_call_id"]) if _is_started_delegate(call) else None
+            transcript.append({"role": "tool", "call_id": item["id"], "name": item.get("name") or call["tool_name"],
+                               "content": agent_loop.render_subagent_result(child) if child else agent_loop.render_tool_result(call)})
             _bind_cloned_repository(run, call, cfg)
 
     try:
@@ -1207,6 +1422,8 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
     conversation = get_conversation(run["conversation_id"], cfg) or {"turns": []}
     # The repository this chat is bound to; a model can use coding tools on it and on nothing else.
     repo = conversation.get("repo") or None
+    # Connector tools the chat switched on; only ready connectors with a refreshed tool list contribute.
+    connectors = mcp_agent_tools(list(options.get("connectors") or []), cfg)
     executed = [call for call in _run_calls(run, cfg) if call["status"] == "EXECUTED"]
     step_limit = agent_loop.max_steps(repo) * (MAX_EFFORT_STEP_MULTIPLIER if options.get("effort") == "max" else 1)
     context = agent_context(
@@ -1227,11 +1444,12 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
         transcript=transcript,
         budget_exhausted=exhausted,
         repo=repo,
+        attachments=_run_attachments(run, cfg),
     )
     try:
         turn = generate_turn(
             messages,
-            [] if exhausted else agent_loop.agent_tool_specs(repo),
+            [] if exhausted else agent_loop.agent_tool_specs(repo, connectors),
             model_provider=route["selected_provider"],
             model_name=route["selected_model"],
             cfg=cfg,
@@ -1250,9 +1468,12 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             "model_usage": turn.get("model_usage"),
             "agent": {"steps": step, "tool_call_ids": proposed_ids, "tool_protocol": turn.get("tool_protocol")},
         }
+        if children_state:  # recorded only when a subagent ran, so other traces keep their shape
+            final["agent"]["subagents"] = _subagent_summary(children_state)
 
         def finish(current: dict[str, Any]) -> None:
-            current["agent"] = {"step": step, "transcript": transcript, "pending": [], "proposed_call_ids": proposed_ids, "final": final}
+            current["agent"] = {"step": step, "transcript": transcript, "pending": [], "proposed_call_ids": proposed_ids, "final": final,
+                                "children": children_state}
             current["agent_round"] = False
             current["phase"] = "answer"
 
@@ -1261,39 +1482,15 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
 
     transcript.append({"role": "assistant", "content": turn["text"], "tool_calls": [
         {"id": call["id"], "name": call["name"], "arguments": call["arguments"]} for call in turn["tool_calls"]]})
-    new_pending: list[dict[str, str]] = []
-    events: list[tuple[str, dict[str, Any]]] = []
-    for proposal in turn["tool_calls"]:
-        arguments, refusal = (None, proposal["error"]) if proposal.get("error") else agent_loop.validate_proposal(
-            proposal["name"], proposal["arguments"], repo=repo, executed=executed)
-        record = None
-        if refusal is None:
-            try:
-                record = request_tool_call(proposal["name"], arguments, cfg=cfg, requested_by="model",
-                                           reason=f"proposed by the model, step {step + 1}", run_id=run_id)["tool_call"]
-            except ToolRuntimeError as exc:
-                refusal = f"{exc.status}: {exc.detail}"
-        if record is None:
-            transcript.append({"role": "tool", "call_id": proposal["id"], "name": proposal["name"],
-                               "content": agent_loop.refused_result(proposal["name"], str(refusal))})
-            events.append(("warning", {"status": "WARN_AGENT_PROPOSAL_REFUSED", "category": "BLOCKED_ACTION",
-                                       "detail": f"{str(proposal['name'])[:80]}: {refusal}"}))
-            continue
-        always_ask = bool(agent_loop.AGENT_TOOLS[record["tool_name"]].get("always_ask"))
-        # Auto mode pre-approves local read-only tools only when the model itself runs on this machine. A remote
-        # model would receive the tool's result, so local content reaching it needs the person's approval per call.
-        if run["mode"] == "auto" and _auto_approvable(record["tool_name"]) and not always_ask and model_is_local:
-            record = approve_tool_call(record["tool_call_id"], cfg=cfg, approved_by="policy:auto-local-read-only",
-                                       expected_arguments_sha256=record["arguments_sha256"])["tool_call"]
-        new_pending.append({"id": proposal["id"], "tool_call_id": record["tool_call_id"]})
-        events.append(("tool_call", _call_view(record)))
+    new_pending, events = _govern_proposals(run, turn["tool_calls"], transcript, reason=f"proposed by the model, step {step + 1}",
+                                            repo=repo, executed=executed, connectors=connectors, model_is_local=model_is_local, cfg=cfg)
     new_ids = [item["tool_call_id"] for item in new_pending]
     events.append(("agent_step", {"step": step + 1, "max_steps": step_limit, "proposed": len(turn["tool_calls"]),
                                   "requested": len(new_ids), "tool_protocol": turn.get("tool_protocol")}))
 
     def record_step(current: dict[str, Any]) -> None:
         current["agent"] = {"step": step + 1, "transcript": transcript, "pending": new_pending,
-                            "proposed_call_ids": proposed_ids + new_ids}
+                            "proposed_call_ids": proposed_ids + new_ids, "children": children_state}
         current["state"] = "RUNNING"
         if new_ids:
             current["tool_call_ids"] = current["tool_call_ids"] + new_ids
@@ -1303,6 +1500,212 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             current["phase"] = "tools"
         else:
             current["phase"] = "agent"  # every proposal was refused; the model is told and tries again
+
+    _update(run_id, cfg, record_step, events)
+    return True
+
+
+def _govern_proposals(
+    run: dict[str, Any],
+    proposals: list[dict[str, Any]],
+    transcript: list[dict[str, Any]],
+    *,
+    reason: str,
+    repo: dict[str, Any] | None,
+    executed: list[dict[str, Any]],
+    connectors: list[dict[str, Any]],
+    model_is_local: bool,
+    cfg: Settings,
+    subagent: int | None = None,
+) -> tuple[list[dict[str, str]], list[tuple[str, dict[str, Any]]]]:
+    """Turn a model's proposals (the chat's or a subagent's) into governed calls on this run.
+
+    Refusals go back into `transcript` for the model to read. A subagent's proposals pass the same
+    validation and the same approval gate as the chat model's; it cannot start another subagent.
+    """
+    run_id = run["run_id"]
+    new_pending: list[dict[str, str]] = []
+    events: list[tuple[str, dict[str, Any]]] = []
+    delegates = sum(1 for call in _run_calls(run, cfg) if call["tool_name"] == "agent.delegate")
+    for proposal in proposals:
+        arguments, refusal = (None, proposal["error"]) if proposal.get("error") else agent_loop.validate_proposal(
+            proposal["name"], proposal["arguments"], repo=repo, executed=executed, connectors=connectors, subagent=subagent is not None)
+        if refusal is None and proposal["name"] == "agent.delegate":
+            if delegates >= agent_loop.MAX_SUBAGENTS_PER_RUN:
+                refusal = f"at most {agent_loop.MAX_SUBAGENTS_PER_RUN} subagents per message; continue with what you have."
+            else:
+                delegates += 1
+        record = None
+        if refusal is None:
+            try:
+                record = request_tool_call(agent_loop.governed_tool_name(proposal["name"], connectors), arguments, cfg=cfg, requested_by="model",
+                                           reason=reason, run_id=run_id)["tool_call"]
+            except ToolRuntimeError as exc:
+                refusal = f"{exc.status}: {exc.detail}"
+        if record is None:
+            transcript.append({"role": "tool", "call_id": proposal["id"], "name": proposal["name"],
+                               "content": agent_loop.refused_result(proposal["name"], str(refusal))})
+            events.append(("warning", {"status": "WARN_AGENT_PROPOSAL_REFUSED", "category": "BLOCKED_ACTION",
+                                       "detail": f"{str(proposal['name'])[:80]}: {refusal}"}))
+            continue
+        # A tool outside the fixed catalogue (a connector's, run through mcp.call) is always asked about.
+        catalogued = agent_loop.AGENT_TOOLS.get(record["tool_name"])
+        always_ask = catalogued is None or bool(catalogued.get("always_ask"))
+        # Auto mode pre-approves local read-only tools only when the model itself runs on this machine. A remote
+        # model would receive the tool's result, so local content reaching it needs the person's approval per call.
+        if run["mode"] == "auto" and _auto_approvable(record["tool_name"]) and not always_ask and model_is_local:
+            record = approve_tool_call(record["tool_call_id"], cfg=cfg, approved_by="policy:auto-local-read-only",
+                                       expected_arguments_sha256=record["arguments_sha256"])["tool_call"]
+        new_pending.append({"id": proposal["id"], "tool_call_id": record["tool_call_id"], "name": proposal["name"]})
+        events.append(("tool_call", _call_view(record, subagent)))
+    return new_pending, events
+
+
+def _is_started_delegate(call: dict[str, Any]) -> bool:
+    return call["tool_name"] == "agent.delegate" and call["status"] == "EXECUTED" \
+        and (call.get("result") or {}).get("status") == "SUBAGENT_STARTED"
+
+
+def _subagent_summary(children: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Provenance for the answer trace: which subagents ran and what they requested; never the task text."""
+    return [{"child_id": child["child_id"], "n": child["n"], "delegate_call_id": child["delegate_call_id"],
+             "task_sha256": hashlib.sha256(str(child.get("task") or "").encode("utf-8")).hexdigest(),
+             "steps": child.get("step", 0), "tool_call_ids": list(child.get("proposed_call_ids") or []), "status": child.get("status")}
+            for child in children]
+
+
+def _start_subagent(run: dict[str, Any], call: dict[str, Any], child: dict[str, Any] | None, cfg: Settings) -> bool:
+    """Make the subagent of an executed agent.delegate the run's active one (creating it the first time)."""
+    children = list((run.get("agent") or {}).get("children") or [])
+    events: list[tuple[str, dict[str, Any]]] = []
+    if child is None:
+        result = call.get("result") or {}
+        task = str(result.get("task") or (call.get("arguments") or {}).get("task") or "")
+        child = {"child_id": str(result.get("child_id") or call["tool_call_id"]), "n": len(children) + 1,
+                 "delegate_call_id": call["tool_call_id"], "task": task, "step": 0, "transcript": [], "pending": [],
+                 "proposed_call_ids": [], "status": "RUNNING", "answer": None}
+        children.append(child)
+        events.append(("subagent", {"child_id": child["child_id"], "n": child["n"], "status": "STARTED",
+                                    "delegate_call_id": call["tool_call_id"], "task_preview": task[:300]}))
+
+    def change(current: dict[str, Any]) -> None:
+        current["agent"] = {**(current.get("agent") or {}), "children": children, "active_child": child["child_id"]}
+        current["state"] = "RUNNING"
+        current["phase"] = "subagent"
+
+    _update(run["run_id"], cfg, change, events)
+    return True
+
+
+def _end_subagent(run: dict[str, Any], child: dict[str, Any], status: str, answer: str, cfg: Settings,
+                  events: list[tuple[str, dict[str, Any]]] | None = None) -> bool:
+    done = {**child, "status": status, "answer": answer, "pending": []}
+
+    def change(current: dict[str, Any]) -> None:
+        agent = dict(current.get("agent") or {})
+        agent["children"] = [done if row["child_id"] == child["child_id"] else row for row in agent.get("children") or []]
+        agent["active_child"] = None
+        current["agent"] = agent
+        current["state"] = "RUNNING"
+        current["phase"] = "agent"  # the chat's model now reads the subagent's answer
+
+    _update(run["run_id"], cfg, change, (events or []) + [("subagent", {
+        "child_id": child["child_id"], "n": child["n"], "status": status, "steps": done.get("step", 0),
+        "tool_call_ids": list(done.get("proposed_call_ids") or []), "answer_preview": answer[:600]})])
+    return True
+
+
+def _phase_subagent(run: dict[str, Any], cfg: Settings) -> bool:
+    """One subagent step, inside the parent run: the same route, the same tools (but agent.delegate), the same gate.
+
+    The subagent sees only its task and its own tool results. Its proposals become calls on this run, so their
+    approval cards appear in the chat like any other. When it answers, the chat's model gets that answer as the
+    agent.delegate result, fenced as untrusted data.
+    """
+    run_id = run["run_id"]
+    options = run.get("options", {})
+    agent = run.get("agent") or {}
+    child = next((row for row in agent.get("children") or [] if row["child_id"] == agent.get("active_child")), None)
+    if child is None or child.get("status") != "RUNNING":
+        _update(run_id, cfg, lambda current: current.__setitem__("phase", "agent"))
+        return True
+    child = dict(child)
+    step = int(child.get("step", 0))
+    transcript = list(child.get("transcript") or [])
+    pending = list(child.get("pending") or [])
+    if pending:
+        by_id = {call["tool_call_id"]: call for call in _run_calls(run, cfg)}
+        if any((by_id.get(item["tool_call_id"]) or {}).get("status") not in FINISHED_CALL_STATES for item in pending):
+            _update(run_id, cfg, lambda current: current.__setitem__("phase", "tools"))
+            return True
+        for item in pending:
+            call = by_id[item["tool_call_id"]]
+            transcript.append({"role": "tool", "call_id": item["id"], "name": item.get("name") or call["tool_name"],
+                               "content": agent_loop.render_tool_result(call)})
+            _bind_cloned_repository(run, call, cfg)
+        child["transcript"], child["pending"] = transcript, []
+    try:
+        route = plan_model_route(
+            task_type="conversation",
+            preferred_provider=options.get("model_provider"),
+            preferred_model=options.get("model_name"),
+            allow_live=bool(options.get("allow_live")),
+            require_offline=bool(options.get("require_offline")),
+            system_offline=bool(options.get("system_offline")),
+            cfg=cfg,
+        )
+    except (ModelRoutingError, ModelProviderError) as exc:
+        return _end_subagent(run, child, "STOPPED", f"The subagent could not reach its model: {getattr(exc, 'status', type(exc).__name__)}.", cfg)
+    if route["status"] != "MODEL_ROUTE_READY" or not supports_tool_calls(route["selected_provider"]):
+        return _end_subagent(run, child, "STOPPED", f"The subagent could not reach its model: {route.get('selection_reason')}.", cfg)
+    selected_spec = MODEL_PROVIDER_SPECS.get(route["selected_provider"])
+    model_is_local = selected_spec is not None and selected_spec.locality == "local"
+    conversation = get_conversation(run["conversation_id"], cfg) or {"turns": []}
+    repo = conversation.get("repo") or None
+    connectors = mcp_agent_tools(list(options.get("connectors") or []), cfg)
+    executed = [call for call in _run_calls(run, cfg) if call["status"] == "EXECUTED"]
+    exhausted = step >= agent_loop.MAX_SUBAGENT_STEPS
+    messages = agent_loop.build_subagent_messages(child["task"], transcript=transcript, budget_exhausted=exhausted, repo=repo)
+    try:
+        turn = generate_turn(
+            messages,
+            [] if exhausted else agent_loop.agent_tool_specs(repo, connectors, subagent=True),
+            model_provider=route["selected_provider"],
+            model_name=route["selected_model"],
+            cfg=cfg,
+        )
+    except ModelProviderError as exc:
+        # The chat's model is told the subagent failed and decides what to do; the run goes on.
+        return _end_subagent(run, child, "STOPPED", f"The subagent's model failed: {exc.status}.", cfg)
+    if not turn["tool_calls"] or exhausted:
+        if turn["text"]:
+            return _end_subagent(run, child, "FINISHED", turn["text"], cfg)
+        return _end_subagent(run, child, "STOPPED", "The subagent gave no answer within its step limit.", cfg)
+
+    transcript.append({"role": "assistant", "content": turn["text"], "tool_calls": [
+        {"id": call["id"], "name": call["name"], "arguments": call["arguments"]} for call in turn["tool_calls"]]})
+    new_pending, events = _govern_proposals(run, turn["tool_calls"], transcript, reason=f"proposed by subagent {child['n']}, step {step + 1}",
+                                            repo=repo, executed=executed, connectors=connectors, model_is_local=model_is_local,
+                                            cfg=cfg, subagent=int(child["n"]))
+    new_ids = [item["tool_call_id"] for item in new_pending]
+    child.update(step=step + 1, transcript=transcript, pending=new_pending,
+                 proposed_call_ids=list(child.get("proposed_call_ids") or []) + new_ids)
+    events.append(("subagent", {"child_id": child["child_id"], "n": child["n"], "status": "STEP", "step": step + 1,
+                                "max_steps": agent_loop.MAX_SUBAGENT_STEPS, "proposed": len(turn["tool_calls"]),
+                                "requested": len(new_ids), "tool_call_ids": new_ids}))
+
+    def record_step(current: dict[str, Any]) -> None:
+        current_agent = dict(current.get("agent") or {})
+        current_agent["children"] = [child if row["child_id"] == child["child_id"] else row for row in current_agent.get("children") or []]
+        current["agent"] = current_agent
+        current["state"] = "RUNNING"
+        if new_ids:
+            current["tool_call_ids"] = current["tool_call_ids"] + new_ids
+            current["round_call_ids"] = new_ids
+            current["round"] = current["round"] + 1
+            current["agent_round"] = True
+            current["phase"] = "tools"
+        # else every proposal was refused; the phase stays "subagent" and it tries again
 
     _update(run_id, cfg, record_step, events)
     return True
@@ -1343,6 +1746,7 @@ def _phase_answer(run: dict[str, Any], cfg: Settings) -> None:
             # Chat replies even when no source matches; the turn is then marked as using no sources.
             allow_ungrounded=True,
             answer_override=(run.get("agent") or {}).get("final"),
+            attachments=_run_attachments(run, cfg),
         )
     except (ModelProviderError, ModelRoutingError, ValueError) as exc:
         status = getattr(exc, "status", None) or str(exc)
@@ -1450,6 +1854,8 @@ def _complete(
     now = utc_now()
     user_turn = {"turn_id": stable_id("turn", run["conversation_id"], "user", run_id, length=12), "role": "user",
                  "content": run["prompt"], "created_at": run["created_at"], "status": "USER_MESSAGE", "work_run_id": run_id}
+    if run.get("attachments"):
+        user_turn["attachments"] = [reference_block(row) for row in run["attachments"]]
     if answer_trace is not None:
         assistant_turn = {
             "turn_id": stable_id("turn", run["conversation_id"], "assistant", run_id, length=12),
@@ -1551,3 +1957,53 @@ def stream_run_events(
         if not events:
             with _EVENTS_COMMITTED:
                 _EVENTS_COMMITTED.wait_for(lambda seen=generation: _COMMIT_GENERATION[0] != seen, timeout=poll_seconds)
+
+
+def _read_run_and_events(run_id: str, after_seq: int, cfg: Settings) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    # Same order as the sync stream: state first, then events (see stream_run_events).
+    run = get_run(run_id, cfg)
+    return run, list_run_events(run_id, after_seq=after_seq, cfg=cfg)
+
+
+async def astream_run_events(
+    run_id: str,
+    after_seq: int,
+    cfg: Settings = settings,
+    *,
+    poll_seconds: float = 0.25,
+    heartbeat_seconds: float = 10.0,
+    max_seconds: float = 1800.0,
+) -> AsyncIterator[str]:
+    """Async twin of stream_run_events with byte-identical output.
+
+    Reads run in a worker thread only for the read itself; between reads the stream waits on the
+    event loop, so an open stream holds no thread and many streams cannot starve sync endpoints.
+    """
+    import anyio.to_thread
+
+    last = after_seq
+    started = time.monotonic()
+    last_beat = started
+    waiter = _AsyncCommitWaiter()
+    try:
+        while True:
+            waiter.event.clear()
+            generation = _COMMIT_GENERATION[0]
+            run, events = await anyio.to_thread.run_sync(_read_run_and_events, run_id, last, cfg)
+            for event in events:
+                last = event["seq"]
+                yield f"id: {event['seq']}\nevent: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+            if run["state"] in TERMINAL_STATES and not events:
+                yield f"event: end\ndata: {json.dumps({'run_id': run_id, 'state': run['state'], 'last_seq': last})}\n\n"
+                return
+            now = time.monotonic()
+            if now - started > max_seconds:
+                yield f"event: timeout\ndata: {json.dumps({'run_id': run_id, 'last_seq': last})}\n\n"
+                return
+            if now - last_beat > heartbeat_seconds:
+                last_beat = now
+                yield ": keep-alive\n\n"
+            if not events and _COMMIT_GENERATION[0] == generation:
+                await waiter.wait(poll_seconds)
+    finally:
+        waiter.close()

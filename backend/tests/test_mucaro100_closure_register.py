@@ -62,10 +62,10 @@ def test_positive_preserves_denominators_and_never_authenticates_evidence(builde
 
     release = report["release_acceptance"]
     release_counts = release["counts"]
-    assert release["total"] == 139
-    assert release["applicable"] == 138
+    assert release["total"] == 145
+    assert release["applicable"] == 144
     assert release["not_applicable"] == 1
-    assert sum(release_counts.values()) == 139
+    assert sum(release_counts.values()) == 145
     assert release["non_pass_applicable_count"] == sum(
         count
         for state, count in release_counts.items()
@@ -183,7 +183,7 @@ def test_exact_head_generation_is_byte_for_byte_deterministic_and_source_bound(t
     assert payload["source"]["tree"] == expected_tree
     assert payload["source"]["worktree_porcelain"] == ""
     assert sum(payload["capability_event_audit"]["counts"].values()) == 100
-    assert sum(payload["release_acceptance"]["counts"].values()) == 139
+    assert sum(payload["release_acceptance"]["counts"].values()) == 145
 
 
 def test_output_must_not_be_inside_source_worktree(builder, monkeypatch):

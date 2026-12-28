@@ -29,11 +29,27 @@ the folder yourself if you want your data gone.
 - A Mac with Apple Silicon (arm64) running macOS 14 or later. The minimum was
   raised from 13 because the pinned GIS libraries publish arm64 wheels only
   for macOS 14 and later (RC-008).
-- The app includes Python, the GUI, the schemas and the GIS libraries. It
-  does **not** include:
-  - a language model — answers use the deterministic local synthesizer until
-    you run an OpenAI-compatible local server such as Ollama, llama.cpp or
-    LM Studio;
+- The app includes Python, the GUI, the schemas and the GIS libraries. The
+  build also places a pinned llama.cpp `llama-server` (MIT licence, text at
+  `runtime/bin/LICENSE.llama-cpp`) inside the app as the built-in model
+  engine. The build fails if that engine cannot be fetched and verified, or if
+  the `bundled_engine` check fails (files present, arm64,
+  `llama-server --version` runs); `--no-engine` builds without it and the
+  receipt says so. The macOS build of commit `76103d6` passed that check on
+  Apple Silicon, and the running app reported the engine as available.
+  On Apple Silicon the bundled engine has loaded the test model and answered
+  one prompt inside the packaged app (macOS app workflow, run 49893283963, commit `493e7aa`,
+  2026-12-16). Not shown: Metal use, and any model of useful size.
+  The app check now imports a pinned 260-thousand-parameter test model (used
+  by the check only, never shipped) and requires one chat answer from the
+  built-in engine (`engine_answer` in the receipt). Until a macOS run shows
+  that passing, treat model answers from the built-in engine on a Mac as
+  unconfirmed. Metal use and models of useful size are not checked.
+- The app does **not** include:
+  - model weights — import a GGUF file with `mucaro engine import` for the
+    built-in engine, or run an OpenAI-compatible local server such as Ollama,
+    llama.cpp or LM Studio. Without either, answers use the deterministic
+    local synthesizer;
   - tesseract / Poppler (for OCR);
   - Playwright/Chromium (for rendered web pages);
   - the Anthropic SDK.

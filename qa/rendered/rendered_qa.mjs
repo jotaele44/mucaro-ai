@@ -1,7 +1,8 @@
 // Rendered UI QA (MATRIX-015, MOB F01-F20): drives the real built UI against a real local
 // backend at desktop and iPhone widths, saves screenshots, runs axe, and writes a receipt.
-// Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--only-new] [--scenarios a,b]
-// --only-new runs just the resilience, streams, gate, lan, clipboard and share scenarios; --scenarios picks some of them
+// Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--executable PATH] [--only-new] [--scenarios a,b]
+// --only-new runs just the resilience, streams, gate, lan, clipboard, activation and share scenarios; --scenarios picks some of them
+// (and can name `agent`, the Mucarito Agent scenario, which otherwise runs with the base scenarios)
 // (development aids: their receipts are marked partial).
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, webkit, devices } from "playwright";
@@ -18,12 +19,15 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const args = process.argv.slice(2);
 const argValue = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-const scenarioFilter = argValue("--scenarios", "").split(",").filter(Boolean); // resilience,streams,gate,lan,clipboard,share
+const scenarioFilter = argValue("--scenarios", "").split(",").filter(Boolean); // resilience,streams,gate,lan,clipboard,activation,share
 const onlyNew = args.includes("--only-new") || scenarioFilter.length > 0;
 const wantScenario = (name) => scenarioFilter.length === 0 || scenarioFilter.includes(name);
 const browserName = argValue("--browser", "chromium");
 if (!["chromium", "webkit"].includes(browserName)) throw new Error(`Unsupported browser: ${browserName}`);
 const browserType = browserName === "webkit" ? webkit : chromium;
+// A browser build installed outside Playwright's own cache (a sandboxed CI image, for example).
+const browserExecutable = argValue("--executable", process.env.MUCARO_QA_BROWSER_EXECUTABLE || "");
+const launchOptions = browserExecutable ? { executablePath: browserExecutable } : {};
 const python = argValue("--python", existsSync(path.join(ROOT, ".venv/bin/python")) ? path.join(ROOT, ".venv/bin/python") : "python3");
 const head = (() => {
   try {
@@ -100,6 +104,19 @@ async function shot(page, viewport, name) {
   const file = path.join(outDir, `${viewport}-${name}.png`);
   await page.screenshot({ path: file, fullPage: false });
   shots.push({ file: path.relative(ROOT, file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
+}
+
+// Chat and Mucarito Agent have their own sidebar entries. Every other workspace is in the "Workspaces" group,
+// which starts closed and stays as the person left it.
+async function openWorkspace(page, label) {
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  if (label === "Chat") {
+    await nav.getByRole("button", { name: "New chat" }).click();
+    return;
+  }
+  const group = nav.getByRole("button", { name: "Workspaces", exact: true });
+  if ((await group.getAttribute("aria-expanded")) !== "true") await group.click();
+  await nav.getByRole("button", { name: label, exact: true }).click();
 }
 
 const lastRun = (page) => page.locator("article.run").last();
@@ -443,17 +460,47 @@ async function scenario(browser, base, viewport, contextOptions) {
   await confirm.getByRole("button", { name: "Keep it" }).click();
   await confirm.waitFor({ state: "detached" });
 
-  // Conversation menu and background tasks (F17, F18).
+  // Mucarito Agent (F18): the task list has one home, reached from the sidebar entry under the brand and New chat.
   await page.getByRole("button", { name: "Conversation menu" }).click();
-  await page.getByRole("menuitem", { name: "Background tasks" }).click();
-  const tasks = page.getByRole("dialog", { name: "Background tasks" });
-  await tasks.waitFor();
-  await tasks.locator(".task-row").first().waitFor();
-  check("background tasks list runs with metrics", viewport, (await tasks.locator(".task-row").count()) >= 4);
-  await tasks.getByRole("button", { name: "View transcript" }).first().click();
-  await tasks.locator(".transcript li").first().waitFor();
-  await shot(page, viewport, "11-tasks");
+  check("the conversation menu no longer carries a second task list", viewport, (await page.getByRole("menuitem", { name: /tasks/i }).count()) === 0);
   await page.keyboard.press("Escape");
+  if (viewport === "iphone") await page.getByRole("button", { name: "Open navigation" }).click();
+  {
+    const nav = page.getByRole("navigation", { name: "Primary" });
+    const brand = nav.locator(".brand");
+    const perch = nav.locator('[data-companion-perch="chat"]');
+    await brand.waitFor();
+    const [brandBox, newBox, agentBox, navBox, perchBox] = await Promise.all([
+      brand.boundingBox(), nav.getByRole("button", { name: "New chat" }).boundingBox(), page.getByTestId("agent-entry").boundingBox(), nav.boundingBox(), perch.boundingBox(),
+    ]);
+    check("the sidebar's upper-left identity reads Múcaro AI", viewport,
+      (await brand.innerText()).trim() === "Múcaro AI" && brandBox.y - navBox.y < 40 && brandBox.x - navBox.x < 40, JSON.stringify(brandBox));
+    check("Mucarito Agent sits directly beneath the identity and New chat", viewport,
+      brandBox.y < newBox.y && newBox.y < agentBox.y && agentBox.y - (newBox.y + newBox.height) < 12 && newBox.y - (brandBox.y + brandBox.height) < 24,
+      `brand ${Math.round(brandBox.y)}, new chat ${Math.round(newBox.y)}, agent ${Math.round(agentBox.y)}`);
+    check("the companion perch is reserved beside the brand and never takes a click", viewport,
+      perchBox && perchBox.width >= 24 && perchBox.x >= brandBox.x && Math.abs(perchBox.y + perchBox.height / 2 - (brandBox.y + brandBox.height / 2)) < 12 &&
+        (await perch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none", JSON.stringify(perchBox));
+    check("the main sidebar entries are at least 44px tall", viewport, newBox.height >= 44 && agentBox.height >= 44, `${newBox.height} / ${agentBox.height}`);
+  }
+  await page.getByTestId("agent-entry").click();
+  await page.getByRole("heading", { name: "Mucarito Agent", level: 1 }).waitFor();
+  if (viewport === "iphone") {
+    await page.waitForFunction(() => document.querySelector(".sidebar").getBoundingClientRect().right <= 0, null, { timeout: 5000 }).catch(() => {});
+  }
+  const agentTabs = page.getByRole("tablist", { name: "Mucarito Agent sections" }).getByRole("tab");
+  check("Mucarito Agent has Overview, Tasks, Projects, Automations, Approvals and Activity", viewport,
+    (await agentTabs.allInnerTexts()).map((text) => text.replace(/\s*\d+$/, "").trim()).join(",") === "Overview,Tasks,Projects,Automations,Approvals,Activity");
+  await page.getByTestId("agent-state").waitFor();
+  await shot(page, viewport, "11-agent-overview");
+  axeRuns.push(await axe(page, viewport, "agent-overview"));
+  await page.getByRole("tab", { name: /^Tasks/ }).click();
+  await page.getByTestId("agent-task").first().waitFor();
+  check("the agent lists every run as a task with its state (F18)", viewport, (await page.getByTestId("agent-task").count()) >= 4);
+  await page.getByRole("button", { name: "View record" }).first().click();
+  await page.locator(".transcript li").first().waitFor();
+  await shot(page, viewport, "11-tasks");
+  axeRuns.push(await axe(page, viewport, "agent-tasks"));
 
   // Workspaces (TGT-003, TGT-032, TGT-033).
   const openNav = async () => {
@@ -470,7 +517,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   const drawerStates = [];
   await openNav();
   if (viewport === "iphone") await shot(page, viewport, "12-nav-open");
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Sources", exact: true }).click();
+  await openWorkspace(page, "Sources");
   await page.getByRole("heading", { name: "Sources" }).waitFor();
   await page.locator(".source-row").nth(1).waitFor();
   check("sources workspace lists ingested sources", viewport, (await page.locator(".source-row").count()) >= 2);
@@ -481,7 +528,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   axeRuns.push(await axe(page, viewport, "sources"));
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Memory", exact: true }).click();
+  await openWorkspace(page, "Memory");
   await page.getByLabel("Remember").fill("Prefer tables for comparisons");
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByText("Prefer tables for comparisons").waitFor();
@@ -490,14 +537,14 @@ async function scenario(browser, base, viewport, contextOptions) {
   await shot(page, viewport, "14-memory");
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Provenance", exact: true }).click();
+  await openWorkspace(page, "Provenance");
   await page.getByText(/Verified \(\d+ events\)/).waitFor();
   check("provenance shows a verified audit chain", viewport, true);
   drawerStates.push(await drawerClosed());
   await shot(page, viewport, "15-provenance");
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Workbench", exact: true }).click();
+  await openWorkspace(page, "Workbench");
   await page.getByRole("heading", { name: "Workbench" }).waitFor();
   await page.getByLabel("Objective").fill("Reconcile a bounded local-first workbench");
   await page.getByLabel("Capability scope").fill("GIS, OCR, coding");
@@ -538,7 +585,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   axeRuns.push(await axe(page, viewport, "workbench"));
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+  await openWorkspace(page, "Settings");
   await page.getByText("What works offline").waitFor();
   check("settings shows model choice and offline capabilities", viewport, (await page.getByRole("radio", { name: /openai_compatible_local/ }).count()) === 1);
   drawerStates.push(await drawerClosed());
@@ -574,6 +621,21 @@ async function scenario(browser, base, viewport, contextOptions) {
   const layoutOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   check("no horizontal page overflow", viewport, !layoutOverflow);
   check("no console errors", viewport, consoleErrors.length === 0, consoleErrors.join(" | "));
+
+  // GOAL-002: the whole interaction model held in this one conversation at this width: ask, inspect the evidence,
+  // approve and execute a tool, plan without executing, stop and queue, refine by editing, and save (export).
+  const chain = [
+    "answer completes with citations",
+    "citation opens exact source evidence",
+    "permission sheet shows the exact tool and arguments",
+    "tool drawer lists the executed call",
+    "plan mode shows the plan and executes nothing (F06)",
+    "stop interrupts and the queued message then runs (F03)",
+    "received message edit renders explicit provenance marker",
+    "Save as Markdown downloads the answer with its question and sources",
+  ];
+  const missing = chain.filter((name) => !checks.some((row) => row.name === name && row.viewport === viewport && row.pass));
+  check("ask, inspect, execute, plan, stop, refine and save all passed in one conversation (GOAL-002)", viewport, missing.length === 0, missing.length ? `not passed: ${missing.join("; ")}` : `${chain.length} steps`);
   await context.close();
   return axeRuns;
 }
@@ -787,7 +849,7 @@ async function launchTokenScenario(browser, viewport) {
     const relisted = page.waitForResponse((res) => new URL(res.url()).pathname === "/conversations");
     await page.reload();
     check("reload keeps the launch session authorized", viewport, (await relisted).status() === 200);
-    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+    await openWorkspace(page, "Settings");
     const managed = await page.getByText("created a fresh token for this launch").isVisible().catch(() => false);
     const tokenField = await page.getByLabel("Token", { exact: true }).count();
     check("Settings shows the launch token as app-managed (no token field)", viewport, managed && tokenField === 0);
@@ -818,6 +880,172 @@ async function guarded(label, viewport, body) {
   } catch (err) {
     check(`${label}: scenario ran to completion`, viewport, false, String(err.message || err).split("\n")[0]);
   }
+}
+
+// Mucarito Agent: task controls, the approval lifecycle and projects, driven through the rendered workspace against
+// the real service. Its own chats are created and removed here so the other scenarios' counts are untouched.
+async function agentScenario(browser, base, viewport, profile, axeResults) {
+  await guarded("Mucarito Agent", viewport, async () => {
+    const post = (route, body) => fetch(`${base}${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }).then((res) => res.json());
+    const chat = await post("/conversations", { title: `Agent QA ${viewport}` });
+    const chatId = chat.conversation_id;
+    const submitted = await post(`/conversations/${chatId}/messages`, { prompt: "/status" });
+    const runId = submitted.run.run_id;
+    await waitServerRun(base, runId, ["AWAITING_APPROVAL"]);
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    const consoleErrors = [];
+    page.on("console", (msg) => msg.type() === "error" && consoleErrors.push(msg.text()));
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    const phone = viewport.includes("iphone");
+    const state = (id) => fetch(`${base}/work-runs/${id}/events`).then((res) => res.json()).then((payload) => payload.run.state);
+    const task = page.getByTestId("agent-task").filter({ hasText: "/status" }).first();
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      check("the page title reads Múcaro AI", viewport, (await page.title()) === "Múcaro AI", await page.title());
+      if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
+      const entry = page.getByTestId("agent-entry");
+      await entry.locator(".nav-badge").waitFor({ timeout: 10000 });
+      check("the agent entry shows how many items need the person, with a text alternative", viewport,
+        /\d/.test(await entry.locator(".nav-badge").innerText()) && /need/.test(await entry.locator(".nav-badge .sr-only").innerText()));
+      check("the chat composer stays free of task controls", viewport,
+        (await page.locator("main").getByRole("button", { name: /^(Pause|Retry)$/ }).count()) === 0 && (await page.locator("main").getByRole("tab").count()) === 0);
+      await entry.click();
+      await page.getByRole("heading", { name: "Mucarito Agent", level: 1 }).waitFor();
+      check("the agent entry is marked as the current page", viewport, (await entry.getAttribute("aria-current")) === "page");
+      check("the agent reports that it needs the person", viewport, (await page.getByTestId("agent-state").innerText()).trim() === "Needs you");
+      check("the overview itemises what is waiting", viewport, /wait(s)? for your approval/.test(await page.getByTestId("agent-attention").innerText()));
+      const agentPerch = page.locator('[data-companion-perch="agent"]');
+      check("the agent header reserves the companion's landing place", viewport,
+        (await agentPerch.count()) === 1 && (await agentPerch.boundingBox()).width >= 24 && (await agentPerch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none");
+
+      // Tabs by keyboard: arrows move and select, End and Home jump, only the selected tab is in the tab order.
+      const selected = () => page.getByRole("tab", { selected: true }).innerText().then((text) => text.replace(/\s*\d+$/, "").trim());
+      await page.getByRole("tab", { name: /^Overview/ }).focus();
+      await page.keyboard.press("ArrowRight");
+      const afterRight = await selected();
+      const focusFollows = await page.evaluate(() => document.activeElement?.getAttribute("aria-selected") === "true");
+      await page.keyboard.press("End");
+      const afterEnd = await selected();
+      await page.keyboard.press("ArrowRight");
+      const wrapped = await selected();
+      await page.keyboard.press("Home");
+      const inTabOrder = await page.getByRole("tab").evaluateAll((tabs) => tabs.filter((tab) => tab.tabIndex === 0).length);
+      check("agent tabs work from the keyboard", viewport,
+        afterRight === "Tasks" && focusFollows && afterEnd === "Activity" && wrapped === "Overview" && inTabOrder === 1,
+        `right=${afterRight}, focus=${focusFollows}, end=${afterEnd}, wrap=${wrapped}, tabbable=${inTabOrder}`);
+      const panelLabelled = await page.getByRole("tabpanel").evaluate((panel) => document.getElementById(panel.getAttribute("aria-labelledby"))?.getAttribute("role") === "tab");
+      check("the tab panel is named by its tab", viewport, panelLabelled);
+
+      // Pause holds a waiting task without deciding anything; resume puts it back where it was.
+      await page.getByRole("tab", { name: /^Tasks/ }).click();
+      await task.waitFor();
+      check("a waiting task offers Pause and Stop, not Retry", viewport,
+        (await task.getByRole("button", { name: "Pause" }).count()) === 1 && (await task.getByRole("button", { name: "Stop" }).count()) === 1 && (await task.getByRole("button", { name: "Retry" }).count()) === 0);
+      check("progress counts finished actions from the record", viewport, /0 of 1 action finished/.test(await task.innerText()));
+      await task.getByRole("button", { name: "Pause" }).click();
+      await page.locator('[data-testid="agent-task"][data-state="PAUSED"]').filter({ hasText: "/status" }).waitFor();
+      const pausedCalls = (await (await fetch(`${base}/agent/approvals`)).json()).proposed.filter((call) => call.conversation_id === chatId);
+      check("Pause moves the task to Paused and leaves its proposed action undecided", viewport,
+        (await state(runId)) === "PAUSED" && pausedCalls.length === 1 && pausedCalls[0].status === "PENDING_APPROVAL");
+      await shot(page, viewport, "agent-task-paused");
+      await task.getByRole("button", { name: "Resume" }).click();
+      await page.locator('[data-testid="agent-task"][data-state="AWAITING_APPROVAL"]').filter({ hasText: "/status" }).waitFor();
+      check("Resume returns the task to where it was waiting", viewport, (await state(runId)) === "AWAITING_APPROVAL");
+
+      // Approval from the agent: bound to the digest shown, then authorized, executed and confirmed by the audit record.
+      await page.getByRole("tab", { name: /^Approvals/ }).click();
+      const proposed = page.locator('[data-testid="agent-approval"][data-stage="proposed"]').first();
+      await proposed.waitFor();
+      await proposed.locator("summary").click();
+      const shownDigest = (await proposed.locator(".approval-details").innerText()).match(/sha256 ([0-9a-f]{64})/)?.[1];
+      check("a proposed action shows its exact arguments and their SHA-256", viewport, shownDigest === pausedCalls[0].arguments_sha256, String(shownDigest));
+      check("nothing has run before approval", viewport, (await (await fetch(`${base}/agent/approvals`)).json()).verified.every((call) => call.conversation_id !== chatId));
+      await shot(page, viewport, "agent-approval-proposed");
+      axeResults?.push(await axe(page, viewport, "agent-approvals"));
+      const approval = page.waitForRequest((req) => req.method() === "POST" && /\/tools\/requests\/[^/]+\/approve$/.test(new URL(req.url()).pathname));
+      await proposed.getByRole("button", { name: /^Approve / }).click();
+      const sentDigest = JSON.parse((await approval).postData() || "{}").arguments_sha256;
+      check("Approve sends the digest that was shown (no blanket approval)", viewport, sentDigest === shownDigest, String(sentDigest));
+      await waitServerRun(base, runId, ["COMPLETED"]);
+      const verifiedRow = page.locator('[data-testid="agent-approval"][data-stage="verified"]').first();
+      check("an approved action is shown as Verified only once the audit record confirms it ran", viewport,
+        (await appears(verifiedRow)) && /intact/.test(await page.getByTestId("agent-audit-chain").innerText()));
+
+      // Stop, then Retry: the request is sent again as a new task and asks for approval again.
+      const second = (await post(`/conversations/${chatId}/messages`, { prompt: "/status" })).run.run_id;
+      await waitServerRun(base, second, ["AWAITING_APPROVAL"]);
+      await page.getByRole("tab", { name: /^Tasks/ }).click();
+      const waiting = page.locator('[data-testid="agent-task"][data-state="AWAITING_APPROVAL"]').filter({ hasText: "/status" }).first();
+      await waiting.waitFor();
+      await waiting.getByRole("button", { name: "Stop" }).click();
+      await waitServerRun(base, second, ["CANCELLED", "INTERRUPTED"]);
+      const stopped = page.locator('[data-testid="agent-task"][data-state="CANCELLED"], [data-testid="agent-task"][data-state="INTERRUPTED"]').filter({ hasText: "/status" }).first();
+      await stopped.waitFor();
+      await stopped.getByRole("button", { name: "Retry" }).click();
+      const retried = page.locator('[data-testid="agent-task"][data-state="AWAITING_APPROVAL"]').filter({ hasText: "retry of an earlier task" }).first();
+      const retryShown = await appears(retried);
+      const open = (await (await fetch(`${base}/agent/approvals`)).json()).proposed.filter((call) => call.conversation_id === chatId);
+      check("Retry starts a new task that waits for a fresh approval", viewport, retryShown && open.length === 1 && open[0].tool_call_id !== pausedCalls[0].tool_call_id,
+        `shown=${retryShown}, waiting=${open.length}, states=${(await page.getByTestId("agent-task").evaluateAll((rows) => rows.map((row) => row.dataset.state))).join(",")}`);
+      await shot(page, viewport, "agent-task-retried");
+      await page.getByRole("tab", { name: /^Approvals/ }).click();
+      const again = page.locator('[data-testid="agent-approval"][data-stage="proposed"]').first();
+      await again.waitFor();
+      await again.getByRole("button", { name: /^Decline / }).click();
+      check("a declined action is closed and never runs", viewport,
+        (await appears(page.locator('[data-testid="agent-approval"][data-stage="closed"]').first())) &&
+          (await (await fetch(`${base}/agent/approvals`)).json()).proposed.every((call) => call.conversation_id !== chatId));
+
+      // Activity: the model, tools and sources each task's record holds, and the audit log.
+      await page.getByRole("tab", { name: /^Activity/ }).click();
+      const activity = page.getByTestId("agent-activity-run").first();
+      await activity.waitFor();
+      check("activity shows model, tools and sources per task, and the tool audit log", viewport,
+        /Model/.test(await activity.innerText()) && /Sources cited/.test(await activity.innerText()) &&
+          (await page.getByRole("list", { name: "Tool audit log, newest first" }).locator("li").count()) >= 3);
+      await shot(page, viewport, "agent-activity");
+
+      // Projects: instructions and links; deleting a project keeps its chats.
+      await page.getByRole("tab", { name: /^Projects/ }).click();
+      const projectName = `QA project ${viewport}`;
+      await page.getByLabel("New project").fill(projectName);
+      await page.getByRole("button", { name: "Create project" }).click();
+      const detail = page.getByTestId("agent-project-detail");
+      await detail.waitFor();
+      await detail.getByLabel("Instructions").fill("Answer in two sentences.");
+      await detail.getByRole("button", { name: "Save project" }).click();
+      await detail.getByLabel("Add a chat").selectOption({ label: `Agent QA ${viewport}` });
+      await detail.getByRole("button", { name: "Link", exact: true }).first().click();
+      await detail.getByRole("button", { name: `Unlink Agent QA ${viewport}` }).waitFor();
+      const saved = (await (await fetch(`${base}/projects`)).json()).projects.find((row) => row.name === projectName);
+      check("a project keeps instructions and links a chat", viewport,
+        saved?.instructions === "Answer in two sentences." && saved.conversation_ids.includes(chatId));
+      check("a project's task history is the history of its chats", viewport, (await appears(detail.locator(".task-row").filter({ hasText: "/status" }).first())));
+      await shot(page, viewport, "agent-project");
+      axeResults?.push(await axe(page, viewport, "agent-projects"));
+      await detail.getByRole("button", { name: "Delete project…" }).click();
+      await page.getByRole("dialog", { name: "Delete project?" }).getByRole("button", { name: "Delete project", exact: true }).click();
+      await page.getByRole("dialog", { name: "Delete project?" }).waitFor({ state: "detached" });
+      const afterDelete = await (await fetch(`${base}/projects`)).json();
+      const chats = (await (await fetch(`${base}/conversations`)).json()).conversations.map((row) => row.conversation_id);
+      check("deleting a project removes only the project", viewport, afterDelete.projects.every((row) => row.name !== projectName) && chats.includes(chatId));
+
+      // Automations reuse the one schedules list; a task's chat opens from the agent.
+      await page.getByRole("tab", { name: /^Automations/ }).click();
+      check("automations show the schedules list and say approvals still wait", viewport,
+        (await appears(page.getByRole("heading", { name: "Scheduled" }))) && (await page.getByText(/each one still waits for you/).count()) === 1);
+      await page.getByRole("tab", { name: /^Tasks/ }).click();
+      await page.getByTestId("agent-task").filter({ hasText: "/status" }).first().getByRole("button", { name: "Open chat" }).click();
+      check("Open chat moves from the agent to that task's conversation", viewport,
+        (await appears(page.locator("#composer-input"))) && (await appears(page.getByRole("heading", { name: `Agent QA ${viewport}` }))));
+      check("Mucarito Agent has no console errors", viewport, consoleErrors.length === 0, consoleErrors.join(" | "));
+    } finally {
+      await context.close();
+      await fetch(`${base}/conversations/${chatId}`, { method: "DELETE" }).catch(() => {});
+    }
+  });
 }
 
 // INV-021: an answer says which saved memory and how much of this chat it used, and the Memory workspace
@@ -917,7 +1145,7 @@ async function modelAttributionScenario(browser) {
           check("a tool call the model proposed is labelled as the model's request (TGT-014)", viewport, kicker === "The model wants to run an action", kicker);
           await shot(page, viewport, "model-attribution");
           if (viewport === "attribution-iphone") await page.getByRole("button", { name: "Open navigation" }).click();
-          await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Provenance", exact: true }).click();
+          await openWorkspace(page, "Provenance");
           const row = page.locator(".tool-row").filter({ hasText: "source_library.status" }).first();
           await row.waitFor({ timeout: 10000 });
           await row.locator("summary").click();
@@ -954,12 +1182,12 @@ async function deviceOfflineScenario(browser, base, viewport, profile) {
     }, value);
     const openSettings = async () => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+      await openWorkspace(page, "Settings");
       await page.getByText("What works offline").waitFor();
     };
     const openChat = async () => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Chat", exact: true }).click();
+      await openWorkspace(page, "Chat");
       await page.locator("#composer-input").waitFor();
     };
     try {
@@ -994,6 +1222,197 @@ async function deviceOfflineScenario(browser, base, viewport, profile) {
   });
 }
 
+// SD-015: the model store panel in Settings. The empty state and the refusal of a malformed address come from the
+// real service (neither needs a network). The download itself is answered by this harness, so no run contacts Hugging
+// Face: progress, a dropped event stream that is picked up again, cancel with the partial file kept, a second start
+// that resumes, and the finished model appearing in the list while the model chooser reloads.
+async function modelStoreScenario(browser, base, viewport, profile) {
+  await guarded("model store (SD-015)", viewport, async () => {
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
+      await openWorkspace(page, "Settings");
+      const store = page.getByTestId("model-store");
+      await store.waitFor();
+      check("Settings has a model store panel that says the store is empty (SD-015)", viewport, await appears(page.getByTestId("model-store-empty")));
+      const field = store.getByLabel("Download from Hugging Face");
+      const download = store.getByRole("button", { name: "Download", exact: true });
+      check("Download is disabled until an address is typed (SD-015)", viewport, await download.isDisabled());
+      await field.fill("not a model");
+      await download.click();
+      const refused = await appears(page.getByTestId("model-store-error"));
+      const refusal = refused ? await page.getByTestId("model-store-error").innerText() : "";
+      check("a malformed address is refused by the service with a plain sentence (SD-015)", viewport, /not a Hugging Face model address/.test(refusal) && (await page.getByTestId("model-pull").count()) === 0, refusal);
+
+      const TOTAL = 4 * 1024 ** 3;
+      const job = { id: "pull-qa000001", source: "hf.co/qa/model:Q4_K_M", name: null, state: "RESOLVING", repo: "qa/model", revision: null, filename: null, ref: null, total_bytes: null, received_bytes: 0, resumed_bytes: 0, error: null, model: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
+      const state = { phase: "idle", starts: 0, streams: 0, cancels: 0, modelsReads: 0 };
+      const event = (seq, type, data) => `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, type, at: "2026-01-01T00:00:00Z", data })}\n\n`;
+      const resolved = { repo: "qa/model", revision: "c".repeat(40), filename: "model-Q4_K_M.gguf", ref: "model:latest", size: TOTAL };
+      const jsonBody = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      const snapshot = () => {
+        if (state.phase === "first") return { ...job, ...resolved, state: "DOWNLOADING", total_bytes: TOTAL, received_bytes: TOTAL * 0.4 };
+        if (state.phase === "cancelled") return { ...job, ...resolved, state: "CANCELLED", total_bytes: TOTAL, received_bytes: TOTAL * 0.4 };
+        if (state.phase === "done") return { ...job, ...resolved, state: "COMPLETED", total_bytes: TOTAL, received_bytes: TOTAL };
+        return job;
+      };
+      await page.route(/\/engine\/models\/pull$/, (route) => {
+        state.starts += 1;
+        state.phase = state.starts === 1 ? "first" : "second";
+        return route.fulfill(jsonBody({ status: "MODEL_PULL_STARTED", pull: job }));
+      });
+      await page.route(/\/engine\/pulls\/pull-qa000001\/events\/stream/, (route) => {
+        state.streams += 1;
+        let body;
+        if (state.phase === "first") {
+          // Ends without a closing event: the page must read the job again and re-open the stream.
+          body = event(1, "resolved", resolved) + event(2, "progress", { received_bytes: TOTAL * 0.4, total_bytes: TOTAL });
+        } else if (state.phase === "cancelled") {
+          body = event(3, "cancelled", { received_bytes: TOTAL * 0.4, partial_kept: true }) + `event: end\ndata: ${JSON.stringify({ id: job.id, state: "CANCELLED", last_seq: 3 })}\n\n`;
+        } else {
+          state.phase = "done";
+          body = event(1, "resolved", resolved) + event(2, "resumed", { received_bytes: TOTAL * 0.4, total_bytes: TOTAL }) + event(3, "verifying", { received_bytes: TOTAL, total_bytes: TOTAL })
+            + event(4, "completed", { ref: "model:latest", digest: "sha256:" + "0".repeat(64), blob_reused: false }) + `event: end\ndata: ${JSON.stringify({ id: job.id, state: "COMPLETED", last_seq: 4 })}\n\n`;
+        }
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body });
+      });
+      await page.route(/\/engine\/pulls\/pull-qa000001\/cancel$/, (route) => {
+        state.cancels += 1;
+        state.phase = "cancelled";
+        return route.fulfill(jsonBody({ status: "MODEL_PULL_CANCEL_REQUESTED", pull: snapshot() }));
+      });
+      await page.route(/\/engine\/pulls$/, (route) => route.fulfill(jsonBody({
+        status: "MODEL_PULLS_OK",
+        pulls: state.phase === "idle" ? [] : [snapshot()],
+        partials: state.phase === "cancelled" ? [{ repo: "qa/model", revision: resolved.revision, filename: resolved.filename, sha256: "0".repeat(64), size: TOTAL, received_bytes: TOTAL * 0.4 }] : [],
+      })));
+      await page.route(/\/engine\/models$/, (route) => (state.phase === "done"
+        ? route.fulfill(jsonBody({ status: "MODEL_STORE_OK", unreadable: [], models: [{ ref: "model:latest", created_at: "2026-01-01T00:00:00Z", size: TOTAL, digest: "sha256:" + "0".repeat(64), capabilities: ["completion"], architecture: "llama", context_length: 8192, origin_kind: "huggingface", complete: true }] }))
+        : route.continue()));
+      page.on("request", (req) => {
+        if (state.phase === "done" && req.method() === "GET" && new URL(req.url()).pathname === "/models") state.modelsReads += 1;
+      });
+
+      await field.fill("hf.co/qa/model:Q4_K_M");
+      await download.click();
+      const pull = page.getByTestId("model-pull");
+      const status = page.getByTestId("model-pull-status");
+      const downloading = await appears(page.locator('[data-testid="model-pull"][data-state="DOWNLOADING"]'));
+      const progressText = downloading ? await status.innerText() : "";
+      const bar = downloading ? await pull.locator("progress").getAttribute("value") : null;
+      check("a running download shows percent, bytes and a progress bar (SD-015)", viewport, /40% · Downloading\. 1\.6 GB of 4\.0 GB/.test(progressText) && bar === "40", `${progressText} bar=${bar}`);
+      check("a second download cannot be started while one runs (SD-015)", viewport, await download.isDisabled());
+      await pull.scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-store-downloading");
+      const before = state.streams;
+      await page.waitForTimeout(2600);
+      check("an event stream that ends early is opened again (SD-015)", viewport, state.streams > before && (await pull.getAttribute("data-state")) === "DOWNLOADING", `streams ${before} -> ${state.streams}`);
+      await pull.getByRole("button", { name: "Cancel download" }).click();
+      const cancelled = await appears(page.locator('[data-testid="model-pull"][data-state="CANCELLED"]'));
+      const partials = await appears(page.getByTestId("model-partials"));
+      const partialText = partials ? await page.getByTestId("model-partials").innerText() : "";
+      check("cancel stops the download and says the partial file is kept (SD-015)", viewport,
+        cancelled && state.cancels === 1 && /start the same download again/.test(await status.innerText()) && /1 unfinished download kept on disk \(1\.6 GB\): model-Q4_K_M\.gguf/.test(partialText), partialText);
+      check("partial downloads can be deleted from the panel (SD-015)", viewport, await page.getByRole("button", { name: "Delete partial downloads" }).isVisible());
+
+      await download.click();
+      const done = await appears(page.locator('[data-testid="model-pull"][data-state="COMPLETED"]'));
+      const listed = await appears(store.locator(".model-list").getByText("model:latest", { exact: true }));
+      const row = listed ? await store.locator(".model-row").first().innerText() : "";
+      check("a finished download appears in the store list with its size and origin (SD-015)", viewport,
+        done && listed && /4\.0 GB · llama · context 8192 · downloaded from Hugging Face/.test(row) && /“model:latest” is in the model store/.test(await status.innerText()), row);
+      await page.waitForTimeout(500);
+      check("the model chooser reloads its list when the store changes (SD-015)", viewport, state.modelsReads >= 1, `reads ${state.modelsReads}`);
+      await pull.scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-store-completed");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check("the model store panel does not overflow the page sideways (SD-015)", viewport, overflow <= 0, `overflow ${overflow}px`);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// SD-016: the model API panel in Settings. Making and revoking a key go through the real service (no network is
+// involved). Switching it on is answered by this harness, so no run opens a second listener or competes for a port:
+// the refusal when the port is taken, then the addresses shown once it is on.
+async function modelApiScenario(browser, base, viewport, profile) {
+  await guarded("model API panel (SD-016)", viewport, async () => {
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    const keyName = `qa editor ${viewport}`;
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
+      await openWorkspace(page, "Settings");
+      const panel = page.getByTestId("model-api-panel");
+      await panel.waitFor();
+      const toggle = page.getByTestId("model-api-switch");
+      await toggle.waitFor();
+      const stateText = page.getByTestId("model-api-state");
+      check("Settings has a model API panel that is off (SD-016)", viewport, !(await toggle.isChecked()) && /^Off\./.test(await stateText.innerText()), await stateText.innerText());
+      check("no address is shown while it is off (SD-016)", viewport, (await page.getByTestId("model-api-addresses").count()) === 0);
+
+      const make = panel.getByRole("button", { name: "Make key", exact: true });
+      check("Make key is disabled until a name is typed (SD-016)", viewport, await make.isDisabled());
+      await page.getByTestId("model-api-key-name").fill(keyName);
+      await make.click();
+      const shown = await appears(page.getByTestId("model-api-new-key-value"));
+      const key = shown ? (await page.getByTestId("model-api-new-key-value").innerText()).trim() : "";
+      const row = page.getByTestId("model-api-keys").locator("li", { hasText: keyName });
+      check("a new key is shown once, in full, and listed by name (SD-016)", viewport, /^mk-[a-f0-9]{12}-[A-Za-z0-9_-]{43}$/.test(key) && (await appears(row)), key.slice(0, 16));
+      check("the key list never holds the key itself (SD-016)", viewport, key.length > 0 && !(await page.getByTestId("model-api-keys").innerText()).includes(key.slice(16)));
+      await page.getByTestId("model-api-new-key").scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-api-new-key");
+      await panel.getByRole("button", { name: "I have copied it", exact: true }).click();
+      check("the key is gone from the page once dismissed (SD-016)", viewport, key.length > 0 && !(await panel.innerText()).includes(key));
+
+      const real = await (await page.request.get("/model-api")).json();
+      const port = real.port;
+      let puts = 0;
+      await page.route(/\/model-api$/, (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        puts += 1;
+        if (puts === 1) {
+          return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: { status: "ERROR_MODEL_API_PORT_UNAVAILABLE", detail: "in use" } }) });
+        }
+        const address = `http://127.0.0.1:${port}`;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...real, status: "MODEL_API_LISTENING", listening: true, enabled: true, address, openai_base_url: `${address}/v1`, ollama_base_url: address, error: null }),
+        });
+      });
+      await toggle.click();
+      const refused = await appears(page.getByTestId("model-api-error"));
+      check("a port that is taken is refused with a plain sentence and the switch stays off (SD-016)", viewport,
+        refused && /already using that port/.test(await page.getByTestId("model-api-error").innerText()) && !(await toggle.isChecked()));
+      await toggle.click();
+      const addresses = page.getByTestId("model-api-addresses");
+      const on = await appears(addresses);
+      const listed = on ? await addresses.innerText() : "";
+      check("once on, both addresses are shown (SD-016)", viewport,
+        on && listed.includes(`http://127.0.0.1:${port}/v1`) && /Ollama address/.test(listed) && (await toggle.isChecked()) && /^On\./.test(await stateText.innerText()), listed);
+      await panel.scrollIntoViewIfNeeded();
+      await shot(page, viewport, "model-api-on");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check("the model API panel does not overflow the page sideways (SD-016)", viewport, overflow <= 0, `overflow ${overflow}px`);
+
+      await panel.getByRole("button", { name: `Revoke ${keyName}`, exact: true }).click();
+      await page.getByRole("button", { name: "Revoke", exact: true }).click();
+      await row.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+      const after = await (await page.request.get("/model-api")).json();
+      check("a revoked key leaves the list (SD-016)", viewport, (await row.count()) === 0 && !after.keys.some((item) => item.name === keyName));
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 // TGT-003 / TGT-002: the GIS, OCR / page review, Code and Artifacts workspaces. Each request goes through the tool
 // gate in the UI (Allow binds to the argument digest, then an explicit Run) and the result is drawn as a purpose-built
 // view, not raw JSON. Inputs are local: a USGS GeoJSON fixture, a generated PNG and a throwaway git repository.
@@ -1020,7 +1439,7 @@ async function specializedWorkspacesScenario(browser, base, viewport, profile, a
     const page = await context.newPage();
     const open = async (label) => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: label, exact: true }).click();
+      await openWorkspace(page, label);
     };
     // Request, allow (bound to the digest shown) and run one call from a workspace; returns the call row.
     const requestAllowRun = async (workspaceId, fieldLabel, value, button) => {
@@ -1203,16 +1622,15 @@ async function resilienceScenario(browser, base) {
 
       // M1: a sheet keeps the focus the person gave it while the app re-renders around it.
       await page.getByRole("button", { name: "Conversation menu" }).click();
-      await page.getByRole("menuitem", { name: "Background tasks" }).click();
-      const tasks = page.getByRole("dialog", { name: "Background tasks" });
-      await tasks.locator(".task-row").first().waitFor();
-      await tasks.getByRole("button", { name: "View transcript" }).first().focus();
+      await page.getByRole("menuitem", { name: "Delete…" }).click();
+      const sheet = page.getByRole("dialog", { name: "Delete conversation?" });
+      await sheet.getByRole("button", { name: "Keep it" }).focus();
       const focusBefore = await page.evaluate(describeActive);
       await page.waitForTimeout(5200);
       const focusAfter = await page.evaluate(describeActive);
       check("focus inside an open sheet is not reset in the background (M1)", "desktop", focusBefore === focusAfter && focusBefore.startsWith("button"), `${focusBefore} -> ${focusAfter}`);
       await page.keyboard.press("Escape");
-      await tasks.waitFor({ state: "detached" });
+      await sheet.waitFor({ state: "detached" });
 
       // M2: an idle, healthy app does not re-render.
       await page.waitForTimeout(1500);
@@ -1334,7 +1752,7 @@ async function resilienceScenario(browser, base) {
       await page.locator("#composer-input").waitFor();
       const nav = page.getByRole("navigation", { name: "Primary" });
 
-      await nav.getByRole("button", { name: "Sources", exact: true }).click();
+      await openWorkspace(page, "Sources");
       await page.locator('input[type="file"]').setInputFiles({ name: "qa-temp-source.txt", mimeType: "text/plain", buffer: Buffer.from("QA temporary source about lineage.") });
       const row = page.locator(".source-row", { hasText: "qa-temp-source.txt" });
       await row.waitFor({ timeout: 15000 });
@@ -1376,7 +1794,7 @@ async function resilienceScenario(browser, base) {
       }
       check("revoking folder access asks first: Keep it keeps it, confirming revokes (M5)", "desktop", askedToRevoke && keptGrant && revokedOnConfirm, `asked: ${askedToRevoke}, kept after Keep it: ${keptGrant}, revoked after confirming: ${revokedOnConfirm}`);
 
-      await nav.getByRole("button", { name: "Memory", exact: true }).click();
+      await openWorkspace(page, "Memory");
       await page.getByLabel("Remember").fill("qa temp memory");
       await page.getByRole("button", { name: "Save", exact: true }).click();
       const deleteMemory = page.getByRole("button", { name: "Delete memory: qa temp memory" });
@@ -1598,7 +2016,7 @@ async function tokenGateScenario(browser) {
         // The computer restarts Mucaro and mints a new token: the next call is refused and the gate comes back.
         await page.route("**/sources", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: { status: "ERROR_OPERATOR_AUTH_REQUIRED", detail: "Operator token required for this local action." } }) }));
         await page.getByRole("button", { name: "Open navigation" }).click();
-        await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Sources", exact: true }).click();
+        await openWorkspace(page, "Sources");
         const regated = await appears(gateHeading(page));
         const explained = await appears(refusalAlert(page), { timeout: 3000 });
         check("a token that stops working sends the person back to the gate with an explanation (M7)", "iphone", regated && explained, `gate: ${regated}, explained: ${explained}`);
@@ -1701,7 +2119,7 @@ async function lanScenario(browser, address) {
         const opened = await appears(linkPage.locator("#composer-input"), { timeout: 15000 });
         check("the phone link with the token in its fragment opens the app (M7)", "iphone", opened && !linkPage.url().includes("token="), `opened: ${opened}, address bar: ${linkPage.url().replace(token, "<token>")}`);
         await linkPage.getByRole("button", { name: "Open navigation" }).click();
-        await linkPage.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+        await openWorkspace(linkPage, "Settings");
         const warned = await appears(cleartextNotice(linkPage));
         check("Settings says a network connection over http is not encrypted (M7)", "iphone", warned);
         await shot(linkPage, "iphone", "21-cleartext-notice");
@@ -1790,6 +2208,92 @@ async function clipboardScenario(browser, base) {
       const forced = await page.evaluate(() => window.__insecureForced);
       const explains = forced ? /secure connection/.test(status) && !/not allowed/.test(status) : true;
       check("a refused copy says why instead of blaming a permission (M25)", "desktop", /^Copy failed/.test(status) && explains, `"${status}"`);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// MOB-F20: Copy and Read aloud do their job, not only render. A spy stands in for speechSynthesis, so this proves the
+// control hands the answer's text to the platform and stops it again; it does not prove that audio is heard.
+async function activationScenario(browser, base) {
+  const speechSpy = () => {
+    window.__speech = { spoken: [], cancels: 0, last: null };
+    if (typeof window.SpeechSynthesisUtterance !== "function") {
+      window.SpeechSynthesisUtterance = function SpeechSynthesisUtterance(text) {
+        this.text = text;
+      };
+    }
+    const synth = {
+      speaking: false,
+      pending: false,
+      paused: false,
+      speak(utterance) {
+        window.__speech.spoken.push(String(utterance.text));
+        window.__speech.last = utterance;
+      },
+      cancel() {
+        window.__speech.cancels += 1;
+      },
+      getVoices: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+  };
+  const isChromium = browserType === chromium;
+  await guarded("message actions activate (MOB-F20)", "desktop", async () => {
+    const context = await browser.newContext({ ...desktopProfile(), baseURL: base });
+    if (isChromium) await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await context.addInitScript(speechSpy);
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      await ask(page, "How does source lineage work?");
+      const answer = page.locator("article.run").last().locator(".assistant-bubble");
+      const readButton = answer.getByRole("button", { name: "Read message aloud" });
+      const stopButton = answer.getByRole("button", { name: "Stop reading aloud" });
+
+      await readButton.click();
+      await stopButton.waitFor({ timeout: 5000 });
+      let speech = await page.evaluate(() => ({ spoken: window.__speech.spoken, cancels: window.__speech.cancels }));
+      const spoken = speech.spoken[0] || "";
+      check(
+        "Read aloud hands the answer's text to speech synthesis once (MOB-F20)",
+        "desktop",
+        speech.spoken.length === 1 && spoken.includes("Mock cited answer") && (await stopButton.getAttribute("aria-pressed")) === "true",
+        `${speech.spoken.length} utterance(s): ${JSON.stringify(spoken.slice(0, 80))}`,
+      );
+      await page.evaluate(() => window.__speech.last?.onend?.());
+      check("the control returns to Read aloud when speech ends (MOB-F20)", "desktop", await readButton.waitFor({ timeout: 5000 }).then(() => true, () => false));
+
+      await readButton.click();
+      await stopButton.waitFor({ timeout: 5000 });
+      const cancelsBefore = (await page.evaluate(() => window.__speech.cancels));
+      await stopButton.click();
+      const returned = await readButton.waitFor({ timeout: 5000 }).then(() => true, () => false);
+      speech = await page.evaluate(() => ({ spoken: window.__speech.spoken, cancels: window.__speech.cancels }));
+      check(
+        "Stop cancels speech and restores the control (MOB-F20)",
+        "desktop",
+        returned && speech.cancels === cancelsBefore + 1 && speech.spoken.length === 2 && (await readButton.getAttribute("aria-pressed")) === "false",
+        `cancels ${cancelsBefore} -> ${speech.cancels}, utterances ${speech.spoken.length}`,
+      );
+
+      if (isChromium) {
+        await answer.getByRole("button", { name: "Copy message text" }).click();
+        await page.waitForFunction(() => document.querySelector('div.sr-only[role="status"]')?.textContent?.includes("Copied to clipboard."), null, { timeout: 5000 }).catch(() => {});
+        const clipboard = await page.evaluate(() => navigator.clipboard.readText()).catch((err) => `READ_FAILED ${err}`);
+        check(
+          "Copy puts the answer's exact text on the system clipboard (MOB-F20)",
+          "desktop",
+          clipboard === spoken && clipboard.includes("Mock cited answer"),
+          `${clipboard.length} characters: ${JSON.stringify(clipboard.slice(0, 80))}`,
+        );
+      } else {
+        skippedNotes.push("Native clipboard read-back (MOB-F20) runs only in Chromium: WebKit has no clipboard-read permission grant. WebKit keeps the selection-copy checks (M25).");
+      }
     } finally {
       await context.close();
     }
@@ -2035,7 +2539,7 @@ let browserVersion = null;
 try {
   if (!(await waitForHealth(base))) throw new Error(`backend did not start:\n${backend.log()}`);
   await seed(base);
-  const browser = await browserType.launch();
+  const browser = await browserType.launch(launchOptions);
   browserVersion = browser.version();
   if (!onlyNew) {
     axeResults.push(...(await scenario(browser, base, "desktop", { viewport: { width: 1440, height: 900 } })));
@@ -2063,6 +2567,16 @@ try {
     await specializedWorkspacesScenario(browser, base, "workspaces-iphone", iphoneProfile());
     await deviceOfflineScenario(browser, base, "offline-desktop", desktopProfile());
     await deviceOfflineScenario(browser, base, "offline-iphone", iphoneProfile());
+    await modelStoreScenario(browser, base, "models-desktop", desktopProfile());
+    await modelStoreScenario(browser, base, "models-iphone", iphoneProfile());
+    await modelApiScenario(browser, base, "model-api-desktop", desktopProfile());
+    await modelApiScenario(browser, base, "model-api-iphone", iphoneProfile());
+  }
+  if (!onlyNew || scenarioFilter.includes("agent")) {
+    await agentScenario(browser, base, "agent-desktop", desktopProfile(), axeResults);
+    await agentScenario(browser, base, "agent-iphone", iphoneProfile(), axeResults);
+  }
+  if (!onlyNew) {
     const headers = (await fetch(`${base}/`)).headers;
     check("security headers served with the UI", "desktop", headers.get("x-frame-options") === "DENY" && (headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"));
   }
@@ -2075,6 +2589,7 @@ try {
     else skippedNotes.push("Network-address checks (remote-client refusal, phone link, cleartext notice, weak-token refusal) did not run: this machine has no non-loopback IPv4 address.");
   }
   if (wantScenario("clipboard")) await clipboardScenario(browser, base);
+  if (wantScenario("activation")) await activationScenario(browser, base);
   if (wantScenario("share")) await shareScenario(browser, base);
   if (!onlyNew) {
     await offlineScenario(browser, base, "desktop", { viewport: { width: 1440, height: 900 } }, async () => {

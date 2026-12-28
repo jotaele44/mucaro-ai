@@ -25,7 +25,7 @@ test("only the first or last line of a draft is a directive", () => {
   assert.equal(draftDirective("PLAN MAX\nrefactor ingestion").text, "PLAN MAX");
   assert.equal(draftDirective("refactor ingestion\nRUN AUTO").text, "RUN AUTO");
   assert.equal(draftDirective("a\nRUN AUTO\nb"), null);
-  assert.equal(directiveLabel(draftDirective("RUN MAX AUTO"), "ask"), "RUN MAX AUTO → Auto · max effort");
+  assert.equal(directiveLabel(draftDirective("RUN MAX AUTO"), "ask"), "RUN MAX AUTO → Auto (local read-only) · max effort");
   assert.equal(directiveLabel(draftDirective("MAX"), "ask"), "MAX → Ask first · max effort");
 });
 

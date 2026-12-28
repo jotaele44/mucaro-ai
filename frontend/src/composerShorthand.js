@@ -6,12 +6,13 @@
  * The service is the authority; this module only previews and autocompletes.
  */
 
+import { MODE_LABEL } from "./modes.js";
+
 const MODE_WORDS = { PLAN: "plan", ASK: "ask", AUTO: "auto" };
 const DIRECTIVE_WORDS = new Set([...Object.keys(MODE_WORDS), "RUN", "MAX"]);
 const DIRECTIVE_LINE = /^(?:[A-Z][A-Z\s+\-/,·]*[A-Z]|[A-Z]+)$/;
 const SEPARATORS = /[\s+\-/,·]+/;
 export const MENTION_PATTERN = /(?:^|\s)@([a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+)\b/;
-const MODE_LABEL = { plan: "Plan", ask: "Ask first", auto: "Auto" };
 
 /** The directive a line states, { error } for contradicting words, or null for ordinary text. */
 export function parseDirectiveLine(line) {

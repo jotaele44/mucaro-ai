@@ -75,3 +75,80 @@ def test_bootstrap_prefers_supported_versioned_python_over_newer_python3(tmp_pat
 
     assert "PYTHON_SELECTED python3.12 3.12.8" in proc.stdout
     assert "ERROR_PYTHON_UNSUPPORTED" not in proc.stderr
+
+
+# Stub interpreter that succeeds at everything, so the script reaches the frontend step.
+PASSING_PYTHON = """#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+  mkdir -p "$3/bin" && : > "$3/bin/activate"
+fi
+exit 0
+"""
+
+# Stub npm: fails the way npm ci does on an interrupted install (ENOTEMPTY, exit 190) while the
+# leftover folder is there, and installs once it is gone.
+LEFTOVER_NPM = """#!/bin/sh
+echo run >> "$NPM_CALLS"
+if [ -d node_modules/date-fns ]; then
+  echo "npm error ENOTEMPTY: directory not empty, rmdir node_modules/date-fns" >&2
+  exit 190
+fi
+{body}
+"""
+
+
+def _run_frontend_step(
+    tmp_path: Path, *, leftover: bool, npm_body: str
+) -> tuple[subprocess.CompletedProcess[str], Path, int]:
+    project = tmp_path / "project"
+    (project / "scripts").mkdir(parents=True)
+    (project / "frontend").mkdir()
+    shutil.copy2(ROOT / "scripts" / "bootstrap_macos.sh", project / "scripts" / "bootstrap_macos.sh")
+    if leftover:
+        (project / "frontend" / "node_modules" / "date-fns" / "half").mkdir(parents=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("dirname", "grep", "rm", "mkdir"):
+        (bin_dir / tool).symlink_to(shutil.which(tool, path="/usr/bin:/bin"))
+    for name in ("python3.12", "python"):
+        (bin_dir / name).write_text(PASSING_PYTHON, encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    (bin_dir / "npm").write_text(LEFTOVER_NPM.format(body=npm_body), encoding="utf-8")
+    (bin_dir / "npm").chmod(0o755)
+    calls = tmp_path / "npm_calls"
+    proc = subprocess.run(
+        [shutil.which("bash"), str(project / "scripts" / "bootstrap_macos.sh")],
+        cwd=project,
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path), "NPM_CALLS": str(calls)},
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    return proc, project, len(calls.read_text().splitlines()) if calls.exists() else 0
+
+
+def test_bootstrap_clears_leftover_node_modules_and_retries_npm_ci_once(tmp_path):
+    proc, project, npm_calls = _run_frontend_step(tmp_path, leftover=True, npm_body="mkdir -p node_modules/ok")
+
+    assert proc.returncode == 0, proc.stderr
+    assert "WARN_FRONTEND_DEPS_STALE" in proc.stderr
+    assert "FRONTEND_DEPS_OK" in proc.stdout and "BOOTSTRAP_OK" in proc.stdout
+    assert npm_calls == 2
+    assert not (project / "frontend" / "node_modules" / "date-fns").exists()
+
+
+def test_bootstrap_stops_when_npm_ci_fails_again_after_clearing(tmp_path):
+    proc, _, npm_calls = _run_frontend_step(tmp_path, leftover=True, npm_body="exit 1")
+
+    assert proc.returncode == 1
+    assert npm_calls == 2
+    assert "FRONTEND_DEPS_OK" not in proc.stdout
+
+
+def test_bootstrap_does_not_retry_npm_ci_without_node_modules(tmp_path):
+    proc, _, npm_calls = _run_frontend_step(tmp_path, leftover=False, npm_body="exit 1")
+
+    assert proc.returncode == 1
+    assert npm_calls == 1
+    assert "ERROR_FRONTEND_DEPS_INSTALL" in proc.stderr

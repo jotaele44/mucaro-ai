@@ -1420,6 +1420,197 @@ Tool call state is stored under `data/processed/tool_calls.json`. Audit events
 are stored under `data/processed/tool_audit_log.json`. These files are local
 runtime state and should not be committed.
 
+## Built-in Model Engine
+
+Mucaro can run a model itself, without Ollama, LM Studio or another model server. Two parts do this: a model
+store that holds model files, and an engine that runs one of them.
+
+Status: the store and the engine are implemented. `scripts/certify_model_engine.py` runs the real, pinned
+`llama-server` with a real model file on Linux x86-64 (CPU): it loads, answers, streams, refuses requests without
+its key, restarts after being killed and unloads. That model is a 260-thousand-parameter test model, so answer
+quality is not assessed. The macOS build places the pinned engine inside the app and fails if it is missing or does
+not start; on Apple Silicon that check has passed (build of commit `76103d6`). The bundled engine has also answered
+one prompt on Apple Silicon inside the packaged app, with the same test model (macOS app workflow, run 49893283963, commit `493e7aa`);
+the app check requires that on every build. Not yet verified: Metal use and any model of useful size.
+Models are downloaded with `mucaro pull` (below) or imported from a file you already have. Pull is tested
+against a stand-in for Hugging Face in the test suite, and was run by hand against Hugging Face once, with a 1 MB
+test model (interrupted, continued, verified, then answered by the engine). A download of several gigabytes has
+not been tried. In the app, the same download is under Settings, "Models on this device": it shows progress, can be
+cancelled and continued, and lists and removes stored models. That panel has not been run inside the packaged macOS
+window.
+
+### Model store
+
+The store keeps GGUF model files under `<data dir>/models` (set `MUCARO_AI_MODELS_DIR` to an absolute path to
+move it). A file is stored once, under its SHA-256, and named by a reference `[namespace/]name[:tag]`.
+
+| Command | Purpose |
+|---|---|
+| `mucaro engine import PATH [--name REF] [--replace] [--capability C]` | Copy a GGUF file into the store. The folder must be one Mucaro has been granted (`mucaro permissions grant`) |
+| `mucaro engine list` | List the models in the store |
+| `mucaro engine show MODEL` | Show one model and its manifest |
+| `mucaro engine cp SOURCE DESTINATION` | Give a model a second name; the weights are not copied |
+| `mucaro engine rm MODEL` | Remove a name; the weights are deleted when no other name uses them |
+
+### Pull a model from Hugging Face
+
+```bash
+mucaro pull hf.co/<org>/<repo>:Q4_K_M            # the one file with that quantization label
+mucaro pull hf.co/<org>/<repo>:model.Q4_K_M.gguf # a file by name
+mucaro pull hf.co/<org>/<repo>@<revision> --name my-model
+```
+
+`mucaro pull` is the short form of `mucaro engine pull`; it prints a progress line (`--format json` prints only the
+result). The source is always `hf.co/<org>/<repo>`, then optionally `:` and a file name or quantization label, then
+optionally `@` and a branch, tag or commit. If the label matches no file or more than one, the command stops and
+lists the files; it never picks for you.
+
+What a pull does:
+
+1. Asks Hugging Face which commit the revision is, and the size and SHA-256 it publishes for the file.
+2. Downloads the file from that commit over https. A redirect is followed only to `huggingface.co` or a host
+   ending in `.hf.co`; private and loopback addresses are refused.
+3. Keeps unfinished bytes in `<models dir>/partial`. Stop it with Ctrl-C, or lose the connection, and the same
+   command continues from where it stopped. If the file changed on the server, it starts again from zero.
+4. Accepts the file only if its size and SHA-256 equal the published values, then reads it as a GGUF file. A file
+   that fails is deleted.
+5. Stores it under `--name`, or under the file name when no name is given. `--replace` overwrites an existing name.
+
+Not supported: gated or private repositories (Mucaro sends no sign-in token), models split across several files,
+any source other than Hugging Face. The largest file accepted is 100 GB; set `MUCARO_AI_MODEL_PULL_MAX_BYTES` to
+change that. A pull starts only when you run this command or use the API below with the operator token. It is not
+a tool, so an agent cannot start one.
+
+| Command or route | Purpose |
+|---|---|
+| `mucaro pull SOURCE [--name REF] [--replace]` | Download, verify and store one model |
+| `mucaro pull --discard-partials` | Delete unfinished downloads |
+| `POST /engine/models/pull` `{source, name, replace}` | Start a pull in the running app; one at a time. Returns its id |
+| `GET /engine/pulls`, `GET /engine/pulls/{id}` | Pulls of this app session and unfinished downloads on disk |
+| `GET /engine/pulls/{id}/events/stream` | Progress as server-sent events |
+| `POST /engine/pulls/{id}/cancel` | Stop a pull; its bytes are kept |
+| `POST /engine/pulls/discard-partials` | Delete unfinished downloads |
+
+### Engine
+
+The engine is `llama-server` from llama.cpp, started by Mucaro as a separate process for each loaded model.
+Mucaro looks for it in its own `runtime/bin` directory; a source checkout also accepts one on `PATH`. The
+process listens on `127.0.0.1` only and accepts requests only with a key Mucaro generates for it.
+
+A source checkout gets the engine with `mucaro engine fetch-binary`. It downloads the one llama.cpp build pinned
+in `packaging/engine/llama-cpp.json` (currently `b12774`, MIT licence), checks the archive and every installed
+file against the sizes and SHA-256 values in that file, and installs them into `runtime/bin`, which git ignores.
+Pinned targets are `linux-x64` and `macos-arm64`. `--archive FILE` installs from an archive you already have,
+`--dest DIR` installs elsewhere. The command installs files; it does not start the engine.
+
+Choose it with `--provider builtin_engine` (or "Built-in engine" in the app) and name a model from the store:
+
+```bash
+mucaro engine import ~/models/some-model.Q4_K_M.gguf --name some-model
+mucaro ask "How does source lineage work?" --provider builtin_engine --model some-model
+mucaro engine run some-model "Say hello" --format text
+```
+
+| Command | Purpose |
+|---|---|
+| `mucaro engine run MODEL PROMPT` | Answer one prompt with a model from the store, without sources |
+| `mucaro engine ps` | List running engine processes for this data directory, including those of a running Mucaro app |
+| `mucaro engine stop` | Stop every running engine process for this data directory |
+
+Each `mucaro` command is its own process: `engine run` loads the model, answers, and unloads it when the
+command ends. The app and `mucaro serve` keep a model loaded between questions.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MUCARO_AI_ENGINE_MODEL` | first model in the store | Model used when a request names none |
+| `MUCARO_AI_ENGINE_KEEP_ALIVE` | `300` | Seconds an idle model stays loaded; `0` unloads after each request, a negative value never unloads |
+| `MUCARO_AI_ENGINE_MAX_LOADED` | `1` | Models loaded at once; idle models are unloaded, least recently used first, to make room |
+| `MUCARO_AI_ENGINE_CONTEXT` | `8192` | Context size ceiling in tokens; a model with a smaller limit uses its own |
+| `MUCARO_AI_ENGINE_MEMORY_FRACTION` | `0.75` | Share of physical memory the engine may plan for |
+| `MUCARO_AI_ENGINE_START_TIMEOUT` | `180` | Seconds to wait for a model to load |
+| `MUCARO_AI_ENGINE_TIMEOUT` | `300` | Seconds to wait for an answer |
+
+| Status | Meaning |
+|---|---|
+| `ERROR_ENGINE_BINARY_NOT_FOUND` | No `llama-server` in this Mucaro runtime |
+| `ERROR_ENGINE_MODEL_NOT_INSTALLED` | The named model is not in the store, or the store has no chat model |
+| `ERROR_ENGINE_MODEL_TOO_LARGE` | The weights plus a fixed allowance exceed the memory budget; nothing was started |
+| `ERROR_ENGINE_BUSY` | Another model is answering a request and this one cannot be loaded beside it |
+| `ERROR_ENGINE_START_FAILED` | The engine exited while loading the model; the detail carries its last output |
+| `ERROR_ENGINE_START_TIMEOUT` | The engine did not become ready in time and was stopped |
+| `ERROR_ENGINE_CRASHED` | The engine died while answering, was started again once, and died again |
+| `ERROR_PERMISSION_DENIED` | This edition of Mucaro may not start processes (Mac App Store edition) |
+
+If Mucaro is killed, its engine processes keep running. They are stopped the next time Mucaro starts, or by
+`mucaro engine stop`.
+
+### Model API for other applications
+
+Other programs on this computer (an editor, a script, an agent framework) can use the models in Mucaro's model
+store through an API in the OpenAI format or in Ollama's format. It is off unless you start it, listens on `127.0.0.1` only, and every
+request needs a key.
+
+```bash
+mucaro model-api keys create --name "my editor"     # prints the key once: mk-...
+mucaro serve --model-api                            # Mucaro on port 8000, the model API on port 11435
+curl http://127.0.0.1:11435/v1/chat/completions \
+  -H "Authorization: Bearer mk-..." -H "Content-Type: application/json" \
+  -d '{"model": "tiny", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+In a program that uses an OpenAI client library, set the base URL to `http://127.0.0.1:11435/v1` and the API key to
+the `mk-...` key. `--model-api-port` or `MUCARO_AI_MODEL_API_PORT` changes the port. `MUCARO_AI_MODEL_API=1` starts
+the model API without the flag, and is also read by the desktop app.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /health` | Answers without a key, so a program can check the listener is there |
+| `GET /v1/models`, `GET /v1/models/{name}` | Models in the model store |
+| `POST /v1/chat/completions` | Chat, plain or streamed (`"stream": true`); tools and `response_format` are passed to the engine as sent |
+| `POST /v1/completions` | Text completion, plain or streamed |
+| `POST /v1/embeddings` | Only for a model imported as an embedding model |
+
+Programs written for Ollama use the same port and the same key, with the address `http://127.0.0.1:11435` (no
+`/v1`). The key goes in an `Authorization: Bearer mk-...` header; with the `ollama` Python client that is
+`Client(host="http://127.0.0.1:11435", headers={"Authorization": "Bearer mk-..."})`.
+
+| Endpoint (Ollama format) | What it does |
+| --- | --- |
+| `GET /api/version`, `GET /api/tags`, `POST /api/show` | Version, models in the model store, details of one model |
+| `GET /api/ps` | Models loaded right now |
+| `POST /api/chat` | Chat. Streams lines of JSON unless `"stream": false`. Tools, `format` (`"json"` or a schema) and the sampling options (`temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop`, `num_predict`, the penalties) are passed on |
+| `POST /api/generate` | One prompt, with an optional `system`. `"raw": true` skips the model's chat template. An empty prompt loads the model; with `"keep_alive": 0` it unloads it |
+| `POST /api/embed` | Only for a model imported as an embedding model |
+| `POST /api/copy`, `DELETE /api/delete` | Give a model a second name, or delete one. These need a key created with `--scope manage`; a model that is answering a request is not deleted |
+
+Different from Ollama: a key is always required; `/api/pull`, `/api/create` and `/api/push` answer 501 (download a
+model in Settings or with `mucaro pull`); images and `suffix` are refused; `keep_alive` on a normal request,
+`think`, `logprobs` and `num_ctx` are accepted and ignored; `load_duration` is always 0.
+
+What it does and does not do:
+
+- A request goes to the built-in engine with only the model name rewritten (OpenAI format) or rewritten into the
+  engine's format and back (Ollama format). Mucaro adds no prompt, no sources, no
+  memory and no tools, and nothing sent here is stored as a conversation.
+- Keys: `mucaro model-api keys list` shows names, ids and last use, never the key. `keys revoke <id>` stops a key at
+  the next request. Only a SHA-256 of each key is stored (`processed/model_api_keys.json`). The operator token does
+  not work here, and a model API key does not work on Mucaro's own API.
+- A web page on another site cannot call it, and no cross-origin access is granted. A browser application served
+  from another address (for example a chat interface on `localhost:3000` that calls the API from the browser) will
+  therefore be refused; one that calls from its own server works.
+- `mucaro model-api status` shows whether the listener answers, the address, and the number of active keys.
+- If the port is taken, Mucaro still starts and prints `ERROR_MODEL_API_PORT_UNAVAILABLE`. It cannot be combined
+  with `--reload`. It is not available in the Mac App Store edition.
+- In the app: Settings, "Other applications on this computer", has the same switch, the port, the two addresses
+  and the keys (make, copy once, revoke). The switch is saved and applied the next time `mucaro serve` or the
+  desktop app starts; `--model-api` and `MUCARO_AI_MODEL_API=1` turn it on whatever is saved. Switching it off
+  stops the listener and leaves loaded models loaded.
+- Not built yet: downloading a model through the API, listening on other addresses.
+- Tested with the real pinned engine and the 260-thousand-parameter test model on Linux (chat and completion in
+  both formats, and once with the official `openai` and `ollama` Python clients). Tool calls, structured output
+  and embeddings through it are tested against a scripted engine only; what a real model does with them depends
+  on the model. Not run on macOS.
+
 ## Live Model Mode
 
 Mock mode is the default. To use Anthropic live mode, install the optional dependency group and opt in explicitly:

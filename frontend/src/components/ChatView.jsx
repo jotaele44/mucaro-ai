@@ -18,7 +18,7 @@ import { isDeviceOnline } from "../online.js";
 const MAX_STREAM_RETRIES = 10;
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 
-function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, announce }) {
+function ConversationMenu({ conversation, onRename, onDelete, announce }) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [title, setTitle] = useState(conversation?.title || "");
@@ -56,7 +56,6 @@ function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, annou
         <ul className="menu" role="menu">
           <li role="none"><button role="menuitem" type="button" onClick={() => { setOpen(false); setTitle(conversation?.title || ""); setRenameError(null); setDialog("rename"); }}>Rename</button></li>
           <li role="none"><button role="menuitem" type="button" onClick={copyTranscript}>Copy transcript</button></li>
-          <li role="none"><button role="menuitem" type="button" onClick={() => { setOpen(false); onOpenTasks(); }}>Background tasks</button></li>
           <li role="none"><button role="menuitem" type="button" className="danger-text" onClick={() => { setOpen(false); setDialog("delete"); }}>Delete…</button></li>
         </ul>
       )}
@@ -88,7 +87,7 @@ function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, annou
   );
 }
 
-export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenTasks, announce, modes, palette, defaultOptions, onDefaultModelChange, onOpenMemory }) {
+export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenAgent, announce, modes, palette, defaultOptions, onDefaultModelChange, onOpenMemory }) {
   const [conversation, setConversation] = useState(null);
   // The model for a chat that has not started yet; it becomes the conversation's model on the first message.
   const [draftModel, setDraftModel] = useState(() => modelOf(defaultOptions));
@@ -146,7 +145,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
             if (!entry || entry.events.some((row) => row.seq === event.seq)) return previous;
             return new Map(previous).set(runId, { run: entry.run, events: [...entry.events, event] });
           });
-          if (["approval_request", "question", "final", "interrupted", "error"].includes(event.type)) {
+          if (["approval_request", "question", "final", "interrupted", "error", "paused", "resumed"].includes(event.type)) {
             loadRun(runId).catch(() => {});
           }
         },
@@ -278,7 +277,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
     if (node) stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
   }
 
-  async function send(prompt, modeOverride = null, suppliedIdempotencyKey = null) {
+  async function send(prompt, modeOverride = null, suppliedIdempotencyKey = null, files = []) {
     setError(null);
     try {
       let id = conversationId;
@@ -291,8 +290,11 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
           setDraftRepo(null);
         }
       }
+      // Files go up first; a refused file stops here, before anything is sent to a model.
+      const attachmentIds = [];
+      for (const file of files) attachmentIds.push((await api.uploadAttachment(id, file)).attachment.attachment_id);
       const key = suppliedIdempotencyKey || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() } });
+      const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, attachment_ids: attachmentIds, options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() } });
       // Switch to a new conversation only after its first run exists, so the reload sees and follows it.
       if (creating) onConversationCreated(id);
       else {
@@ -425,7 +427,6 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
               onConversationCreated(null);
               onConversationsChanged();
             }}
-            onOpenTasks={onOpenTasks}
             announce={announce}
           />
         )}
@@ -485,6 +486,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
             onChanged={() => loadRun(view.runId).then(refresh)}
             onOpenCitation={setCitation}
             onOpenMemory={onOpenMemory}
+            onOpenAgent={onOpenAgent}
             announce={announce}
             messageEdits={messageEdits}
             onEditMessage={saveMessageEdit}
@@ -523,7 +525,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         palette={palette}
         mode={mode}
         onModeChange={setMode}
-        onSend={send}
+        onSend={(prompt, files) => send(prompt, null, null, files)}
         onStop={stop}
         activeRun={Boolean(activeRun)}
         queued={queued}

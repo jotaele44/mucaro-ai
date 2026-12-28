@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import re
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
 from .chunker import chunk_text
 from .config import Settings, settings
 from .contracts import validate_contract
-from .db import delete_chunks_for_source, delete_payload, init_db, upsert_payload
+from .db import delete_chunks_for_source, delete_payload, init_db, upsert_payloads
 from .format_registry import SUPPORTED_INGEST_SUFFIXES
 from .governance_audit import record_governance_event
 from .injection_guard import scan_text
@@ -27,20 +28,23 @@ def _source_path_string(path: Path, cfg: Settings) -> str:
     return str(path.relative_to(cfg.project_root)) if path.is_relative_to(cfg.project_root) else str(path)
 
 
-def _store_source_payload(source_payload: dict[str, Any], chunks: list[dict[str, Any]], cfg: Settings) -> dict[str, Any]:
+def _store_sources(items: list[tuple[dict[str, Any], list[dict[str, Any]]]], cfg: Settings) -> dict[str, Any]:
+    """Store prepared sources together: the manifest and chunk files are written once, every row goes in one SQLite
+    transaction, and the lexical index and semantic store are built once for the whole batch (not once per file)."""
     manifest_path = cfg.processed_dir / MANIFEST_NAME
     chunk_path = cfg.processed_dir / CHUNKS_NAME
-    manifest = read_json(manifest_path, [])
-    manifest = [m for m in manifest if m.get("source_id") != source_payload["source_id"]]
-    manifest.append(source_payload)
-    all_chunks = read_json(chunk_path, [])
-    all_chunks = [c for c in all_chunks if c.get("source_id") != source_payload["source_id"]]
-    all_chunks.extend(chunks)
+    # The same source twice in one batch keeps the last copy, as storing them one after another would.
+    items = list({source["source_id"]: (source, chunks) for source, chunks in items}.values())
+    replaced = {source["source_id"] for source, _ in items}
+    manifest = [m for m in read_json(manifest_path, []) if m.get("source_id") not in replaced]
+    all_chunks = [c for c in read_json(chunk_path, []) if c.get("source_id") not in replaced]
+    for source, chunks in items:
+        manifest.append(source)
+        all_chunks.extend(chunks)
     write_json(manifest_path, manifest)
     write_json(chunk_path, all_chunks)
-    upsert_payload("sources", "source_id", source_payload, cfg.sqlite_path)
-    for chunk in chunks:
-        upsert_payload("chunks", "chunk_id", chunk, cfg.sqlite_path)
+    upsert_payloads("sources", "source_id", [source for source, _ in items], cfg.sqlite_path)
+    upsert_payloads("chunks", "chunk_id", [chunk for _, chunks in items for chunk in chunks], cfg.sqlite_path)
     index_payload = build_persistent_index(all_chunks, cfg)
     semantic_payload = build_semantic_store(all_chunks, cfg)
     return {
@@ -74,6 +78,23 @@ def _record_source_ingested(source: dict[str, Any], source_kind: str, cfg: Setti
 def ingest_file(path: Path, cfg: Settings = settings, *, source_kind: str = "LOCAL_FILE") -> dict[str, Any]:
     cfg.ensure_dirs()
     init_db(cfg.sqlite_path)
+    source_payload, chunks = _prepare_source(path, cfg, source_kind)
+    store = _store_sources([(source_payload, chunks)], cfg)
+    _record_source_ingested(source_payload, source_kind, cfg)
+    return _ingest_result(source_payload, chunks, store)
+
+
+def _ingest_result(source_payload: dict[str, Any], chunks: list[dict[str, Any]], store: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": "INGEST_OK",
+        "source": source_payload,
+        "chunks_added": len(chunks),
+        **store,
+    }
+
+
+def _prepare_source(path: Path, cfg: Settings, source_kind: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Copy, parse, scan and chunk one file and build its validated manifest entry; nothing is stored yet."""
     if not path.exists() or not path.is_file():
         raise FileNotFoundError(f"Input file not found: {path}")
     size = path.stat().st_size
@@ -127,14 +148,7 @@ def ingest_file(path: Path, cfg: Settings = settings, *, source_kind: str = "LOC
     for chunk in chunks:
         chunk.setdefault("trust", "UNTRUSTED_CONTENT")
     validate_contract("source_manifest", source_payload)
-    store = _store_source_payload(source_payload, chunks, cfg)
-    _record_source_ingested(source_payload, source_kind, cfg)
-    return {
-        "status": "INGEST_OK",
-        "source": source_payload,
-        "chunks_added": len(chunks),
-        **store,
-    }
+    return source_payload, chunks
 
 
 def ingest_web_snapshot(snapshot_path: Path, cfg: Settings = settings) -> dict[str, Any]:
@@ -237,7 +251,7 @@ def ingest_web_snapshot(snapshot_path: Path, cfg: Settings = settings) -> dict[s
         ),
     }
     validate_contract("source_manifest", source_payload)
-    store = _store_source_payload(source_payload, chunks, cfg)
+    store = _store_sources([(source_payload, chunks)], cfg)
     _record_source_ingested(source_payload, "WEB_SNAPSHOT", cfg, snapshot_id=snapshot_id)
     return {
         "status": "WEB_SNAPSHOT_INGEST_OK",
@@ -269,8 +283,10 @@ def ingest_folder(folder: Path, cfg: Settings = settings) -> dict[str, Any]:
     """
     if not folder.exists() or not folder.is_dir():
         raise FileNotFoundError(f"Input folder not found: {folder}")
+    cfg.ensure_dirs()
+    init_db(cfg.sqlite_path)
     root = folder.resolve()
-    results = []
+    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     skipped: list[dict[str, str]] = []
     failed: list[dict[str, str]] = []
     entries = sorted(folder.iterdir())
@@ -294,9 +310,15 @@ def ingest_folder(folder: Path, cfg: Settings = settings) -> dict[str, Any]:
             skipped.append({"name": path.name, "reason": "UNSUPPORTED_FORMAT"})
             continue
         try:
-            results.append(ingest_file(path, cfg))
+            prepared.append(_prepare_source(path, cfg, "LOCAL_FILE"))
         except (IngestLimitError, ParseError) as exc:
             failed.append({"name": path.name, "status": getattr(exc, "status", "ERROR_PARSE_FAILED"), "detail": str(exc)})
+    # One store for the whole folder: the indexes are built once, not once per file.
+    store = _store_sources(prepared, cfg) if prepared else {}
+    results = []
+    for source_payload, chunks in prepared:
+        _record_source_ingested(source_payload, "LOCAL_FILE", cfg)
+        results.append(_ingest_result(source_payload, chunks, store))
     return {
         "status": "INGEST_FOLDER_OK" if not failed else "INGEST_FOLDER_PARTIAL",
         "entries_seen": len(entries),
@@ -307,12 +329,39 @@ def ingest_folder(folder: Path, cfg: Settings = settings) -> dict[str, Any]:
     }
 
 
+_RECORD_CACHE: dict[str, tuple[tuple[int, int, int], list[dict[str, Any]]]] = {}
+_RECORD_CACHE_LOCK = threading.Lock()
+
+
+def _read_records(path: Path) -> list[dict[str, Any]]:
+    """The manifest or chunk list, parsed once per version of the file.
+
+    write_json replaces the file atomically, so any write changes its inode, mtime or size and the next read parses
+    it again. Each caller gets its own list of shallow-copied records, so setting a key on one never reaches the
+    cache or another caller.
+    """
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return []
+    key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    with _RECORD_CACHE_LOCK:
+        cached = _RECORD_CACHE.get(str(path))
+    if cached is None or cached[0] != key:
+        records = read_json(path, [])
+        records = records if isinstance(records, list) else []
+        cached = (key, records)
+        with _RECORD_CACHE_LOCK:
+            _RECORD_CACHE[str(path)] = cached
+    return [dict(record) if isinstance(record, dict) else record for record in cached[1]]
+
+
 def get_sources(cfg: Settings = settings) -> list[dict[str, Any]]:
-    return read_json(cfg.processed_dir / MANIFEST_NAME, [])
+    return _read_records(cfg.processed_dir / MANIFEST_NAME)
 
 
 def get_chunks(cfg: Settings = settings) -> list[dict[str, Any]]:
-    return read_json(cfg.processed_dir / CHUNKS_NAME, [])
+    return _read_records(cfg.processed_dir / CHUNKS_NAME)
 
 
 def reindex_sources(cfg: Settings = settings) -> dict[str, Any]:
