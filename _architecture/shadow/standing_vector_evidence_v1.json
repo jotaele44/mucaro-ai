@@ -1,0 +1,99 @@
+{
+  "schema_version": "mucaro-shadow-standing-evidence/1.0",
+  "provenance": {
+    "source": "Vector tests of the passing manual Shadow QA run 43919921264 (checkpoint db78641b5cc668b6b33f3aecd4513bc1e1ae0754, 2026-11-16)",
+    "scope": "Used for every automatic run. The same tests stand in for every change; they are not chosen for the surfaces a checkpoint changes."
+  },
+  "vectors": [
+    {
+      "vector": "null_empty",
+      "path": "backend/tests/test_response_flow.py",
+      "test": "test_resolve_rejects_ambiguous_and_empty_responses",
+      "rationale": "Empty and ambiguous responses are refused."
+    },
+    {
+      "vector": "duplicate",
+      "path": "backend/tests/test_contracts.py",
+      "test": "test_allowed_approved_action_executes_once_and_duplicate_invocation_is_refused",
+      "rationale": "A duplicate invocation of an approved action is refused."
+    },
+    {
+      "vector": "stale",
+      "path": "backend/tests/test_contracts.py",
+      "test": "test_decision_against_stale_arguments_is_refused",
+      "rationale": "A decision against stale arguments is refused."
+    },
+    {
+      "vector": "m_to_n_cardinality",
+      "path": "backend/tests/test_gis_processing.py",
+      "test": "test_spatial_join_preserves_holes_multipolygons_and_overlap_multiplication",
+      "rationale": "A spatial join keeps the exact M:N multiplication."
+    },
+    {
+      "vector": "race",
+      "path": "backend/tests/test_contracts.py",
+      "test": "test_concurrent_runs_execute_the_handler_exactly_once",
+      "rationale": "Concurrent runs execute the handler exactly once."
+    },
+    {
+      "vector": "replay_idempotency",
+      "path": "backend/tests/test_provider_attempt_identity.py",
+      "test": "test_accepted_operation_is_not_executed_twice",
+      "rationale": "A replayed accepted operation is not executed twice."
+    },
+    {
+      "vector": "cancellation",
+      "path": "backend/tests/test_work_runs.py",
+      "test": "test_stop_while_awaiting_approval_interrupts_and_cancels_pending_calls",
+      "rationale": "Stopping a run cancels its pending calls."
+    },
+    {
+      "vector": "restart_reconstruction",
+      "path": "backend/tests/test_work_runs.py",
+      "test": "test_restart_interrupts_running_runs_and_resumes_waiting_ones",
+      "rationale": "Runs are reconstructed after a restart."
+    },
+    {
+      "vector": "resume",
+      "path": "backend/tests/test_provider_attempt_identity.py",
+      "test": "test_interrupted_operation_is_retried_after_resume_on_another_provider",
+      "rationale": "An interrupted operation is retried after resume."
+    },
+    {
+      "vector": "malformed_tool_result",
+      "path": "backend/tests/test_tools.py",
+      "test": "test_malformed_non_object_tool_result_fails_closed",
+      "rationale": "A malformed tool result fails closed."
+    },
+    {
+      "vector": "partial_delayed_tool_result",
+      "path": "backend/tests/test_tools.py",
+      "test": "test_a_hung_handler_times_out_and_is_never_recorded_as_executed",
+      "rationale": "A hung handler times out and is never recorded as executed."
+    },
+    {
+      "vector": "orphan_state_transition",
+      "path": "backend/tests/test_agent_checkpoints.py",
+      "test": "test_every_disallowed_edge_is_rejected_and_every_allowed_edge_is_accepted",
+      "rationale": "Every disallowed state transition is rejected."
+    },
+    {
+      "vector": "persistence_loss",
+      "path": "backend/tests/test_agent_checkpoint_process_recovery.py",
+      "test": "test_checkpoint_survives_fresh_process_and_resumes_exactly_once",
+      "rationale": "A checkpoint survives a new process and resumes once."
+    },
+    {
+      "vector": "schema_drift",
+      "path": "backend/tests/test_db_upgrade.py",
+      "test": "test_newer_schema_is_refused_and_left_untouched",
+      "rationale": "A newer database schema is refused and left untouched."
+    },
+    {
+      "vector": "unexpected_codes",
+      "path": "backend/tests/test_work_runs.py",
+      "test": "test_unknown_command_is_reported_not_silently_dropped",
+      "rationale": "An unknown command is reported, not dropped."
+    }
+  ]
+}

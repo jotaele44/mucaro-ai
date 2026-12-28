@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -185,3 +186,52 @@ def test_unknown_vector_is_rejected():
     payload["vectors"][1]["vector"] = "made_up"
     with pytest.raises(shadow_evidence.ShadowEvidenceError, match="unknown vector"):
         validate(payload)
+
+
+def standing():
+    return {
+        "schema_version": shadow_evidence.STANDING_SCHEMA_VERSION,
+        "vectors": [
+            {"vector": name, "path": "backend/tests/test_example.py", "test": "test_stale", "rationale": "Example."}
+            for name in REQUIRED
+        ],
+    }
+
+
+def load_standing(monkeypatch, payload):
+    seen = []
+
+    def show(checkpoint, path):
+        seen.append(checkpoint)
+        return json.dumps(payload) if path == "standing.json" else "def test_stale():\n    pass\n"
+
+    monkeypatch.setattr(shadow_evidence, "_git_show_text", show)
+    result = shadow_evidence.load_standing_evidence(
+        "standing.json", base_sha=BASE, checkpoint_sha=HEAD, required_vectors=REQUIRED
+    )
+    assert set(seen) == {HEAD}, "the file and the tests must be read at the exact checkpoint"
+    return result
+
+
+def test_standing_evidence_is_bound_to_the_exact_base_and_checkpoint(monkeypatch):
+    bound = shadow_evidence.bind_standing_evidence(standing(), base_sha=BASE, checkpoint_sha=HEAD)
+    assert (bound["base_sha"], bound["checkpoint_sha"]) == (BASE, HEAD)
+    result = load_standing(monkeypatch, standing())
+    assert set(result) == set(REQUIRED)
+    assert all(row["evidence"][0]["kind"] == "CHECKPOINT_TEST" for row in result.values())
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda payload: payload["vectors"].pop(),
+    lambda payload: payload["vectors"].append(dict(payload["vectors"][0])),
+    lambda payload: payload["vectors"][0].update(vector="unknown"),
+    lambda payload: payload["vectors"][0].update(test="test_renamed_away"),
+    lambda payload: payload["vectors"][0].pop("test"),
+    lambda payload: payload.update(schema_version="other"),
+    lambda payload: payload.update(vectors=["stale"]),
+])
+def test_incomplete_or_stale_standing_evidence_fails_closed(monkeypatch, break_it):
+    payload = standing()
+    break_it(payload)
+    with pytest.raises(shadow_evidence.ShadowEvidenceError):
+        load_standing(monkeypatch, payload)
