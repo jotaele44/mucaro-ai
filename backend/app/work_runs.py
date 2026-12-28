@@ -388,6 +388,7 @@ def summarize_run(run: dict[str, Any], cfg: Settings = settings) -> dict[str, An
 def list_runs(
     *,
     conversation_id: str | None = None,
+    conversation_ids: list[str] | None = None,
     states: list[str] | None = None,
     limit: int = 20,
     before_seq: int | None = None,
@@ -399,6 +400,9 @@ def list_runs(
     if conversation_id:
         clauses.append("conversation_id = ?")
         params.append(conversation_id)
+    if conversation_ids is not None:
+        clauses.append(f"conversation_id IN ({','.join('?' for _ in conversation_ids)})" if conversation_ids else "0")
+        params.extend(conversation_ids)
     if states:
         clauses.append(f"state IN ({','.join('?' for _ in states)})")
         params.extend(states)
