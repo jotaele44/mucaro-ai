@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -118,6 +119,7 @@ REQUIRED_ADVERSARIAL_VECTORS = [
 
 SHADOW_BOOTSTRAP_PATHS = {
     ".github/workflows/shadow-qa.yml",
+    "_architecture/shadow/standing_vector_evidence_v1.json",
     "backend/tests/test_shadow_baseline.py",
     "backend/tests/test_shadow_evidence.py",
     "backend/tests/test_shadow_qa.py",
@@ -156,6 +158,16 @@ def exit_code_for_state(state: str) -> int:
     return 6
 
 
+def vector_tests_passed(returncode: int, stdout: str) -> bool:
+    """pytest also exits 0 when a test is skipped or expected to fail; neither proves a vector."""
+    summary = stdout.strip().splitlines()[-1] if stdout.strip() else ""
+    return (
+        returncode == 0
+        and re.search(r"\b[1-9]\d* passed\b", summary) is not None
+        and re.search(r"\b\d+ (skipped|xfailed|xpassed|deselected)\b", summary) is None
+    )
+
+
 def execute_vector_evidence(
     vector_results: dict[str, dict[str, object]],
     *,
@@ -172,20 +184,22 @@ def execute_vector_evidence(
         nodeids = [f"{item['path']}::{item['selector'].split('::')[-1]}" for item in tests]
         command = [sys.executable, "-m", "pytest", *nodeids, "-q"]
         completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        passed = vector_tests_passed(completed.returncode, completed.stdout)
         receipt = {
             "schema_version": shadow_evidence.EXECUTION_RECEIPT_SCHEMA_VERSION,
             "checkpoint_sha": checkpoint_sha,
             "vector": vector,
-            "status": "PASS" if completed.returncode == 0 else "FAIL",
+            "status": "PASS" if passed else "FAIL",
             "command": command,
             "returncode": completed.returncode,
             "stdout_tail": completed.stdout[-2000:],
             "stderr_tail": completed.stderr[-2000:],
         }
         result["runtime_execution_receipt"] = receipt
-        if completed.returncode != 0:
+        if not passed:
             failures.append(vector)
     return failures
+
 
 def overall_state_for_results(
     *,
@@ -209,6 +223,7 @@ def main() -> int:
     parser.add_argument("--base", default="HEAD^", help="Base commit/ref for the changed-surface denominator.")
     parser.add_argument("--head", default="HEAD", help="Frozen checkpoint commit/ref.")
     parser.add_argument("--evidence-manifest", type=Path, help="Checkpoint-bound vector evidence manifest.")
+    parser.add_argument("--standing-evidence", help="Repository path of the standing vector tests; read at the checkpoint, bound to it and executed.")
     parser.add_argument("--execute-vector-evidence", action="store_true", help="Execute PASS vector checkpoint tests in this exact-checkpoint run and generate runtime receipts.")
     parser.add_argument("--rendered-receipt", action="append", type=Path, default=[], help="Exact-checkpoint rendered QA receipt; provide both Chromium and WebKit receipts when frontend surfaces changed.")
     parser.add_argument("--historical-replay", action="store_true", help="Adjudicate a historical checkpoint from frozen evidence without claiming its gates were rerun.")
@@ -218,6 +233,10 @@ def main() -> int:
         help="Receipt path.",
     )
     args = parser.parse_args()
+
+    if args.standing_evidence and (args.evidence_manifest or args.historical_replay):
+        parser.error("--standing-evidence cannot be combined with --evidence-manifest or --historical-replay")
+    execute_vectors = args.execute_vector_evidence or bool(args.standing_evidence)
 
     base_sha = git("rev-parse", args.base)
     head_sha = git("rev-parse", args.head)
@@ -272,17 +291,26 @@ def main() -> int:
         receipt_paths=args.rendered_receipt,
     )
     try:
-        vector_results = (
-            shadow_evidence.load_manifest(
+        if args.standing_evidence:
+            evidence_source = "STANDING"
+            vector_results = shadow_evidence.load_standing_evidence(
+                args.standing_evidence,
+                base_sha=base_sha,
+                checkpoint_sha=head_sha,
+                required_vectors=REQUIRED_ADVERSARIAL_VECTORS,
+            )
+        elif args.evidence_manifest:
+            evidence_source = "CHECKPOINT_MANIFEST"
+            vector_results = shadow_evidence.load_manifest(
                 args.evidence_manifest,
                 base_sha=base_sha,
                 checkpoint_sha=head_sha,
                 required_vectors=REQUIRED_ADVERSARIAL_VECTORS,
-                require_execution_receipt=not args.execute_vector_evidence,
+                require_execution_receipt=not execute_vectors,
             )
-            if args.evidence_manifest
-            else adversarial_vector_results(paths)
-        )
+        else:
+            evidence_source = "NONE"
+            vector_results = adversarial_vector_results(paths)
     except shadow_evidence.ShadowEvidenceError as exc:
         print(f"ERROR_SHADOW_EVIDENCE {exc}", file=sys.stderr)
         return 7
@@ -295,7 +323,7 @@ def main() -> int:
     ]
     failed_vector_executions = (
         execute_vector_evidence(vector_results, checkpoint_sha=head_sha)
-        if args.execute_vector_evidence
+        if execute_vectors
         else []
     )
 
@@ -365,6 +393,8 @@ def main() -> int:
             "closes": len(vector_results) == len(REQUIRED_ADVERSARIAL_VECTORS),
         },
         "execution_mode": "HISTORICAL_EVIDENCE_REPLAY" if args.historical_replay else "EXACT_CHECKPOINT_EXECUTION",
+        "evidence_source": evidence_source,
+        "standing_evidence": args.standing_evidence,
         "evidence_manifest": str(args.evidence_manifest) if args.evidence_manifest else None,
         "tooling_head_sha": actual_head,
         "overall_state": overall,

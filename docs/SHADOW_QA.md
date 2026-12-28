@@ -195,6 +195,22 @@ states are `PASS`, `NOT_APPLICABLE`, `BLOCKED`, and `UNRESOLVED`.
   vectors, malformed SHAs, stale base/head bindings, PASS without evidence, and
   evidence absent from the checkpoint fail closed.
 
+## Standing evidence for automatic runs
+
+Every push to `main`, and every manual run without a manifest, uses
+`_architecture/shadow/standing_vector_evidence_v1.json`. It names one test for each
+required vector. The runner reads the file as committed at the checkpoint, binds it to
+the exact base and checkpoint, validates it like any manifest and executes every test
+in that run. A missing or unknown vector, or a test that no longer exists, fails closed.
+A skipped or expected-to-fail test does not prove its vector. These runs also execute
+the Chromium and WebKit rendered checks. The receipt records `evidence_source: STANDING`.
+
+Limit: the same tests stand in for every change. They show that these protections still
+hold at the checkpoint, not that they were chosen for the surfaces it changed. A change
+that needs its own adversarial evidence still gets a manual run with its own manifest.
+
+## Historical replay
+
 Historical replay is evidence adjudication, not execution equivalence. The verifier
 may run from a later tooling checkout against an older exact checkpoint, but that
 mode records its execution gate as BLOCKED and must not claim the older code was
