@@ -6,13 +6,14 @@ export const STATE_LABEL = {
   RUNNING: "Working",
   AWAITING_APPROVAL: "Waiting for your approval",
   AWAITING_INPUT: "Waiting for your answer",
+  PAUSED: "Paused",
   COMPLETED: "Done",
   FAILED: "Failed",
   CANCELLED: "Cancelled",
   INTERRUPTED: "Stopped",
 };
 
-export const ACTIVE_STATES = new Set(["QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT"]);
+export const ACTIVE_STATES = new Set(["QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED"]);
 export const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"]);
 
 export function deriveRun(run, events) {

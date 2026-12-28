@@ -300,7 +300,7 @@ function Citations({ citations, onOpenCitation }) {
   );
 }
 
-export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announce, messageEdits = {}, onEditMessage }) {
+export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, onOpenAgent, announce, messageEdits = {}, onEditMessage }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolLabel = toolSummaryLabel(view.calls);
   const planSteps = view.plan?.steps || [];
@@ -340,6 +340,9 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, announ
           <span className={`status-chip status-${view.state.toLowerCase()}`}>{STATE_LABEL[view.state] || view.state}</span>
           {view.agentStep && !view.final && (
             <span className="muted small">Step {view.agentStep.step} of {view.agentStep.max_steps}</span>
+          )}
+          {view.state === "PAUSED" && onOpenAgent && (
+            <button type="button" className="ghost-button" onClick={onOpenAgent}>Resume in Mucarito Agent</button>
           )}
           {(planSteps.length > 0 || view.route) && (
             <details className="plan-details">

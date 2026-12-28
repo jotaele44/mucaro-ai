@@ -113,7 +113,7 @@ function NewSchedule({ options, onCreated }) {
   );
 }
 
-// Scheduled tasks (Phase 4a), shown at the top of Background tasks.
+// Scheduled tasks (Phase 4a), shown in the Automations section of Mucarito Agent.
 export function ScheduledTasks({ options, onOpenConversation, onChanged }) {
   const [rows, setRows] = useState(null);
   const [adding, setAdding] = useState(false);
