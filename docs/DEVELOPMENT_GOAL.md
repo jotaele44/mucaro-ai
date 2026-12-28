@@ -18,6 +18,10 @@ prototype lineage remains useful as historical evidence, but new development,
 release receipts, tags, governance checks, and packaging work must start from
 the canonical repo.
 
+## Long-term public mission
+
+The [README](../README.md) establishes Múcaro's independent Puerto Rico public-intelligence and owl-conservation awareness mission, including the long-term platform vision. This strategic objective does not change the frozen technical denominator, release scope, permission boundaries, or existing qualification requirements. The [MUC-LLM-001 intelligence development program](MUC_LLM_001.md) advances local model qualification and governed model adaptation under those contracts.
+
 ## Flagpole End State
 
 `MUCARO_FLAGPOLE_V1` is the frozen umbrella development denominator. Its normative human-readable contract is `docs/MUCARO_FLAGPOLE_V1.md`; its machine-readable denominator and dependency DAG are `_architecture/mucaro_flagpole_v1.json`.
