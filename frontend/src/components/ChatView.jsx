@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, streamRunEvents } from "../api.js";
 import { copyFailureMessage, copyText } from "../clipboard.js";
-import { ACTIVE_STATES, deriveRun, transcriptText } from "../feed.js";
+import { ACTIVE_STATES, deriveRun, queueAwaitingStart, queueRecheckDelay, transcriptText } from "../feed.js";
 import { Composer } from "./Composer.jsx";
 import { ConfirmSheet } from "./ConfirmSheet.jsx";
 import { EvidencePanel } from "./EvidencePanel.jsx";
@@ -107,6 +107,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
   const streams = useRef(new Map());
   const failures = useRef(new Map()); // runId -> consecutive stream failures
   const retryTimers = useRef(new Map());
+  const queueCheck = useRef({ timer: null, attempt: 0 }); // re-reads while a queued message waits to be started
   const handledReconnect = useRef(reconnect);
   const caughtUp = useRef(new Set());
   const refreshRef = useRef(null);
@@ -120,6 +121,8 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
     streams.current.clear();
     for (const timer of retryTimers.current.values()) clearTimeout(timer);
     retryTimers.current.clear();
+    clearTimeout(queueCheck.current.timer);
+    queueCheck.current = { timer: null, attempt: 0 };
     failures.current.clear();
     setPaused(false);
   }, []);
@@ -204,6 +207,18 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         const lastSeq = payload.events.length ? payload.events[payload.events.length - 1].seq : 0;
         follow(payload.run.run_id, lastSeq);
       }
+    }
+    // The run before a queued message has ended and the service has not started the message yet: read again
+    // shortly, or the chat would sit on the finished run with nothing left to tell it the next one began.
+    clearTimeout(queueCheck.current.timer);
+    const delay = queueAwaitingStart(runList.runs) ? queueRecheckDelay(queueCheck.current.attempt) : null;
+    if (delay == null) {
+      queueCheck.current = { timer: null, attempt: 0 };
+    } else {
+      queueCheck.current = {
+        attempt: queueCheck.current.attempt + 1,
+        timer: setTimeout(() => refreshRef.current?.().catch(() => {}), delay),
+      };
     }
     onConversationsChanged();
   }, [conversationId, follow, onConversationsChanged]);
