@@ -10,6 +10,7 @@ States::
     QUEUED -> RUNNING -> (AWAITING_APPROVAL | AWAITING_INPUT) -> RUNNING
            -> COMPLETED | FAILED | INTERRUPTED
     QUEUED -> CANCELLED
+    RUNNING | AWAITING_APPROVAL | AWAITING_INPUT -> PAUSED -> (the state it was paused from)
 
 Guarantees (MOB F02-F04, F07-F09, F13-F16, F18; TGT-014, TGT-018):
 
@@ -84,8 +85,11 @@ from .tools import (
 )
 from .utils import stable_id, utc_now
 
-RUN_STATES = ("QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED")
-ACTIVE_STATES = {"RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT"}
+RUN_STATES = ("QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED", "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED")
+# A paused run keeps its conversation's one active slot, so later messages stay queued behind it in order.
+ACTIVE_STATES = {"RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED"}
+WAITING_STATES = {"AWAITING_APPROVAL", "AWAITING_INPUT"}
+RETRYABLE_STATES = {"FAILED", "INTERRUPTED", "CANCELLED"}
 TERMINAL_STATES = {"COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"}
 MODES = {
     "plan": "Show the plan and proposed actions; execute nothing.",
@@ -96,7 +100,7 @@ EVENT_TYPES = {
     "queued", "run_started", "route", "plan", "tool_call", "approval_request", "tool_started", "tool_result",
     "tool_summary", "question", "question_resolved", "retry_requested", "user_note", "retrieval", "text_delta",
     "citation", "artifact", "warning", "error", "interrupted", "cancelled", "final", "agent_step", "context",
-    "next_vector", "subagent",
+    "next_vector", "subagent", "paused", "resumed",
 }
 FINISHED_CALL_STATES = {"EXECUTED", "FAILED", "DENIED", "CANCELLED", "INTERRUPTED"}
 MAX_PROMPT_CHARS = 20_000
@@ -211,6 +215,7 @@ _MANIFEST_STATE = {
     "RUNNING": "EXECUTING",
     "AWAITING_APPROVAL": "READY_FOR_APPROVAL",
     "AWAITING_INPUT": "BLOCKED",
+    "PAUSED": "BLOCKED",
     "COMPLETED": "COMPLETE",
     "FAILED": "FAILED",
     "CANCELLED": "BLOCKED",
@@ -365,6 +370,10 @@ def summarize_run(run: dict[str, Any], cfg: Settings = settings) -> dict[str, An
         "finished_at": run.get("finished_at"),
         "outcome": run.get("outcome"),
         "error": run.get("error"),
+        "pause_requested": bool(run.get("pause_requested")) and run["state"] == "RUNNING",
+        "paused_from": run.get("paused_from"),
+        "paused_at": run.get("paused_at"),
+        "retry_of": run.get("retry_of"),
         "context_usage": run.get("context_usage"),
         "tool_summary": summarize_tool_calls(calls),
         # Subagents this run started: number, state, steps and how many actions each proposed; never the task text.
@@ -431,7 +440,7 @@ def conversation_activity(cfg: Settings = settings) -> dict[str, dict[str, Any]]
     with get_connection(cfg.sqlite_path) as conn:
         counts = conn.execute(
             "SELECT conversation_id, state, COUNT(*) AS n FROM work_runs "
-            "WHERE state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') "
+            "WHERE state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') "
             "AND conversation_id IN (SELECT conversation_id FROM conversations) GROUP BY conversation_id, state"
         ).fetchall()
         finished = conn.execute(
@@ -499,6 +508,7 @@ def submit_message(
     dismiss_pending_question: bool = False,
     require_idle: bool = False,
     attachment_ids: list[str] | None = None,
+    retry_of: str | None = None,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
     ensure_db(cfg.sqlite_path)
@@ -541,7 +551,7 @@ def submit_message(
         if require_idle:
             active = conn.execute(
                 "SELECT run_id FROM work_runs WHERE conversation_id = ? "
-                "AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') LIMIT 1",
+                "AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') LIMIT 1",
                 (conversation_id,),
             ).fetchone()
             if active is not None:
@@ -566,19 +576,21 @@ def submit_message(
         }
         if carried:
             body["attachments"] = carried
+        if retry_of:
+            body["retry_of"] = retry_of
         body["run_manifest"] = _project_run_manifest({**body, "state": "QUEUED"})
         conn.execute(
             "INSERT INTO work_runs (run_id, conversation_id, queue_seq, state, idempotency_key, version, payload_json) VALUES (?, ?, ?, 'QUEUED', ?, 1, ?)",
             (run_id, conversation_id, queue_seq, idempotency_key, json.dumps(body, ensure_ascii=False, sort_keys=True)),
         )
         position = conn.execute(
-            "SELECT COUNT(*) AS n FROM work_runs WHERE conversation_id = ? AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') AND queue_seq < ?",
+            "SELECT COUNT(*) AS n FROM work_runs WHERE conversation_id = ? AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') AND queue_seq < ?",
             (conversation_id, queue_seq),
         ).fetchone()["n"]
-        _emit(conn, run_id, "queued", {"mode": mode, "ahead": int(position)})
+        _emit(conn, run_id, "queued", {"mode": mode, "ahead": int(position), **({"retry_of": retry_of} if retry_of else {})})
         if interrupt:
             active = conn.execute(
-                "SELECT * FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT')",
+                "SELECT * FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED')",
                 (conversation_id,),
             ).fetchall()
             interrupt_ids = [row["run_id"] for row in active]
@@ -594,7 +606,7 @@ def _dispatch(conversation_id: str, cfg: Settings) -> str | None:
     """Claim the oldest queued run when the conversation has no active run (exactly-once)."""
     with _CONVERSATION_DISPATCH_LOCK, _Tx(cfg) as conn:
         active = conn.execute(
-            "SELECT 1 FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') LIMIT 1",
+            "SELECT 1 FROM work_runs WHERE conversation_id = ? AND state IN ('RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') LIMIT 1",
             (conversation_id,),
         ).fetchone()
         if active is not None:
@@ -664,12 +676,99 @@ def stop_run(run_id: str, *, reason: str = "USER_STOP", cfg: Settings = settings
         # Record what was executing when stop was pressed: its side effects may still land (F03).
         run["in_flight_at_stop"] = [call["tool_call_id"] for call in _run_calls(run, cfg) if call["status"] == "RUNNING"]
         _save(conn, run)
-        waiting = state in {"AWAITING_APPROVAL", "AWAITING_INPUT"}
+        waiting = state in WAITING_STATES or state == "PAUSED"
     if waiting:
         # Nothing is executing; finalize now under the run lock.
         _with_run_lock(run_id, lambda: _finalize_interrupt(run_id, cfg))
         _dispatch(run["conversation_id"], cfg)
     return get_run(run_id, cfg)
+
+
+def pause_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
+    """Hold a started run. A run waiting on the person pauses at once; a working run pauses after its current
+    step, so an action that is already executing is never cut off. Nothing is approved or cancelled by pausing."""
+    ensure_db(cfg.sqlite_path)
+    with _Tx(cfg) as conn:
+        run = _load(conn, run_id)
+        state = run["state"]
+        if state in TERMINAL_STATES:
+            raise RunError("ERROR_RUN_ALREADY_FINISHED", f"Run is {state}.")
+        if state == "QUEUED":
+            raise RunError("ERROR_RUN_NOT_STARTED", "A queued message has not started; edit or cancel it instead.")
+        if run.get("cancel_requested"):
+            raise RunError("ERROR_RUN_STOPPING", "The run is already being stopped.")
+        if state in WAITING_STATES:
+            _enter_paused(conn, run)
+        elif state == "RUNNING" and not run.get("pause_requested"):
+            run["pause_requested"] = True
+            run["pause_requested_at"] = utc_now()
+            _save(conn, run)
+    return get_run(run_id, cfg)
+
+
+def _enter_paused(conn: Any, run: dict[str, Any]) -> None:
+    run["paused_from"] = run["state"]
+    run["state"] = "PAUSED"
+    run["paused_at"] = utc_now()
+    run["pause_requested"] = False
+    _save(conn, run)
+    _emit(conn, run["run_id"], "paused", {"from": run["paused_from"]})
+
+
+def _apply_pause(run_id: str, cfg: Settings) -> bool:
+    """Carry out a requested pause between steps. True when the run is paused and must not be advanced."""
+    with _Tx(cfg) as conn:
+        run = _load(conn, run_id)
+        if run["state"] == "PAUSED":
+            return True
+        if not run.get("pause_requested") or run.get("cancel_requested"):
+            return False
+        if run["state"] in TERMINAL_STATES or run["state"] == "QUEUED":
+            return False
+        _enter_paused(conn, run)
+        return True
+
+
+def resume_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
+    """Continue a paused run from the state it was paused in. A pause not yet carried out is withdrawn."""
+    ensure_db(cfg.sqlite_path)
+    with _Tx(cfg) as conn:
+        run = _load(conn, run_id)
+        if run["state"] == "RUNNING" and run.get("pause_requested"):
+            run["pause_requested"] = False
+            _save(conn, run)
+            return run
+        if run["state"] != "PAUSED":
+            raise RunError("ERROR_RUN_NOT_PAUSED", f"Only a paused run can be resumed; run is {run['state']}.")
+        restored = run.pop("paused_from", None) or "RUNNING"
+        run["state"] = restored
+        run["pause_requested"] = False
+        run["resumed_at"] = utc_now()
+        _save(conn, run)
+        _emit(conn, run_id, "resumed", {"to": restored})
+    # A decision made while the run was paused (an approval, an answer) is picked up by this pass.
+    _schedule(run_id, cfg)
+    return get_run(run_id, cfg)
+
+
+def retry_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
+    """Send a failed, stopped or cancelled run's message again as a new run in the same chat.
+
+    Nothing from the earlier run is replayed: every action is proposed and approved afresh. Asking twice for
+    the same run returns the first retry instead of starting a second one."""
+    run = get_run(run_id, cfg)
+    if run["state"] not in RETRYABLE_STATES:
+        raise RunError("ERROR_RUN_NOT_RETRYABLE", f"Only a failed, stopped or cancelled run can be retried; run is {run['state']}.")
+    return submit_message(
+        run["conversation_id"],
+        run.get("prompt") or "",
+        mode=run.get("mode") or "ask",
+        options=dict(run.get("options") or {}),
+        idempotency_key=f"retry:{run_id}",
+        attachment_ids=[item["attachment_id"] for item in run.get("attachments") or []],
+        retry_of=run_id,
+        cfg=cfg,
+    )
 
 
 def _finalize_interrupt(run_id: str, cfg: Settings) -> None:
@@ -714,7 +813,7 @@ def _finalize_interrupt(run_id: str, cfg: Settings) -> None:
 
 
 def reconcile_runs_on_startup(cfg: Settings = settings) -> dict[str, Any]:
-    """A RUNNING run at startup lost its executor: record INTERRUPTED; waiting runs stay resumable."""
+    """A RUNNING run at startup lost its executor: record INTERRUPTED; waiting and paused runs stay resumable."""
     ensure_db(cfg.sqlite_path)
     with _Tx(cfg) as conn:
         rows = conn.execute("SELECT * FROM work_runs WHERE state = 'RUNNING'").fetchall()
@@ -780,6 +879,8 @@ def advance_run(run_id: str, cfg: Settings = settings) -> None:
                 again = run_id in _RUN_KICKS
             if not again:
                 break
+        # A step that ended waiting on the person returns without reaching the between-step check.
+        _apply_pause(run_id, cfg)
     finally:
         lock.release()
     run = get_run(run_id, cfg)
@@ -834,7 +935,7 @@ def _cancel_checkpoint(run_id: str, cfg: Settings) -> bool:
 
 def _advance_once(run_id: str, cfg: Settings) -> None:
     for _ in range(64):  # bounded phase transitions per advance
-        if _cancel_checkpoint(run_id, cfg):
+        if _cancel_checkpoint(run_id, cfg) or _apply_pause(run_id, cfg):
             return
         run = get_run(run_id, cfg)
         phase = run["phase"]
@@ -1000,7 +1101,8 @@ def _phase_tools(run: dict[str, Any], cfg: Settings) -> bool:
     for call in calls:
         if call["status"] != "APPROVED":
             continue
-        if _cancel_checkpoint(run_id, cfg):
+        # Between actions: a stop or a pause takes effect before the next one starts, never during one.
+        if _cancel_checkpoint(run_id, cfg) or _apply_pause(run_id, cfg):
             return False
         _emit_only(run_id, cfg, "tool_started", _call_view(call, labels.get(call["tool_call_id"])))
         try:

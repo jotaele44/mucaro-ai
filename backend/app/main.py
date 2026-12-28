@@ -182,7 +182,10 @@ def create_app(cfg: Settings = settings) -> FastAPI:
 
     def run_error(exc: RunError) -> HTTPException:
         not_found = exc.status in {"ERROR_RUN_NOT_FOUND", "ERROR_CONVERSATION_NOT_FOUND"}
-        conflict = exc.status in {"ERROR_RUN_VERSION_CONFLICT", "ERROR_RUN_NOT_QUEUED", "ERROR_RUN_ALREADY_FINISHED"}
+        conflict = exc.status in {
+            "ERROR_RUN_VERSION_CONFLICT", "ERROR_RUN_NOT_QUEUED", "ERROR_RUN_ALREADY_FINISHED", "ERROR_RUN_NOT_STARTED",
+            "ERROR_RUN_STOPPING", "ERROR_RUN_NOT_PAUSED", "ERROR_RUN_NOT_RETRYABLE",
+        }
         return api_error(exc.status, exc.detail, status_code=404 if not_found else 409 if conflict else 400)
 
     def execution_entry_actor(auth: dict) -> str:

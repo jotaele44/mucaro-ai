@@ -21,6 +21,9 @@ from ..work_runs import (
     get_run,
     list_run_events,
     list_runs,
+    pause_run,
+    resume_run,
+    retry_run,
     run_envelope,
     stop_run,
     submit_message,
@@ -172,6 +175,29 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             return {"status": "RUN_STOP_REQUESTED", "run": stop_run(run_id, cfg=cfg)}
         except RunError as exc:
             raise run_error(exc) from exc
+
+    @app.post("/work-runs/{run_id}/pause")
+    def pause_work_run(run_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            run = pause_run(run_id, cfg=cfg)
+        except RunError as exc:
+            raise run_error(exc) from exc
+        return {"status": "RUN_PAUSED" if run["state"] == "PAUSED" else "RUN_PAUSE_REQUESTED", "run": run}
+
+    @app.post("/work-runs/{run_id}/resume")
+    def resume_work_run(run_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            return {"status": "RUN_RESUMED", "run": resume_run(run_id, cfg=cfg)}
+        except RunError as exc:
+            raise run_error(exc) from exc
+
+    @app.post("/work-runs/{run_id}/retry")
+    def retry_work_run(run_id: str, _auth: dict = Depends(require_auth)) -> dict:
+        try:
+            result = retry_run(run_id, cfg=cfg)
+        except RunError as exc:
+            raise run_error(exc) from exc
+        return {"status": "RUN_RETRY_SUBMITTED" if result["status"] == "RUN_SUBMITTED" else "RUN_RETRY_ALREADY_SUBMITTED", "run": result["run"], "retry_of": run_id}
 
     @app.patch("/work-runs/{run_id}")
     def edit_work_run(run_id: str, req: RunEditRequest, _auth: dict = Depends(require_auth)) -> dict:

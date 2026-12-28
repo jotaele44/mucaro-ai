@@ -311,7 +311,7 @@ def current_conversation_entry_context(conversation_id: str, cfg: Settings = set
     entry = latest_entry
     decision = None
     run = None
-    active_states = {"QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "INTERRUPTED"}
+    active_states = {"QUEUED", "RUNNING", "AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED", "INTERRUPTED"}
 
     with get_connection(cfg.sqlite_path) as conn:
         rows = conn.execute(
@@ -663,7 +663,7 @@ def decide_entry(
             _assert_all_gates_pass(artifact["required_gates"])
             active = conn.execute(
                 "SELECT run_id FROM work_runs WHERE conversation_id = ? "
-                "AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT') LIMIT 1",
+                "AND state IN ('QUEUED','RUNNING','AWAITING_APPROVAL','AWAITING_INPUT','PAUSED') LIMIT 1",
                 (artifact["conversation_id"],),
             ).fetchone()
             if active is not None:
