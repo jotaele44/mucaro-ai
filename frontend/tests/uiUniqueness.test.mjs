@@ -45,3 +45,25 @@ test("per-message actions have one definition", () => {
   assert.deepEqual(where(/speechSynthesis\.speak\(/), [home], "speech is started from one place");
   assert.equal(count(/export function MessageActions\b/), 1);
 });
+
+test("tasks, schedules and approvals queues have one home: Mucarito Agent", () => {
+  const agent = path.join("components", "agent");
+  assert.equal(count(/<AgentWorkspace\b/), 1, "places that render the agent workspace");
+  assert.equal(count(/data-testid="agent-entry"/), 1, "sidebar entries for the agent");
+  assert.equal(count(/<ScheduledTasks\b/), 1, "places that render schedules");
+  assert.deepEqual(where(/\bTasksDrawer\b/), [], "the tasks drawer stays removed");
+  assert.deepEqual(where(/Background tasks/), [], "no second name for the task list");
+  // Task controls and the cross-chat queues are called from the agent workspace only (api.js defines them).
+  for (const call of ["pauseRun", "resumeRun", "retryRun", "agentApprovals", "projects", "toolAudit"]) {
+    const users = where(new RegExp(`api\\.${call}\\b`));
+    assert.ok(users.length > 0, `${call} is used`);
+    assert.ok(users.every((file) => file.startsWith(agent)), `${call} used outside the agent workspace: ${users.join(", ")}`);
+  }
+});
+
+test("the brand and the companion perches are defined once", () => {
+  assert.deepEqual(where(/className="brand-name"/), [path.join("components", "Sidebar.jsx")]);
+  assert.equal(count(/data-companion-perch="chat"/), 1, "chat perch");
+  assert.equal(count(/data-companion-perch="agent"/), 1, "agent perch");
+  assert.equal(count(/\{\s*id:\s*"chat"/), 0, "Chat is reached from New chat and the chat list, not a third entry");
+});

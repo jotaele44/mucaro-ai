@@ -13,6 +13,8 @@ export function threadMarker(row, seen = {}) {
   if (!activity || typeof activity !== "object") return null;
   if (WAITING[activity.state]) return { kind: "needs-you", label: WAITING[activity.state], attention: true };
   if (activity.state === "RUNNING" || activity.state === "QUEUED") return { kind: "working", label: "Working", attention: false };
+  // A paused run changes only when the person resumes it, so it is shown but neither polled nor flagged.
+  if (activity.state === "PAUSED") return { kind: "paused", label: "Paused", attention: false };
   const finished = activity.last_finished_run_id;
   if (!finished) return null;
   const unseen = seen[row.conversation_id] !== finished;

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
-import { TasksDrawer } from "./components/TasksDrawer.jsx";
+import { AgentWorkspace } from "./components/agent/AgentWorkspace.jsx";
+import { agentBadge, agentPulse } from "./agentView.js";
 import { TokenGate } from "./components/TokenGate.jsx";
 import { IDLE_ACTIVITY_POLL_MS, notificationState, notificationsFor, showNotifications } from "./notifications.js";
 import { ACTIVITY_POLL_MS, anyBusy, applyActivity, attentionCount, reconcileSeen, threadMarker } from "./threadActivity.js";
@@ -16,8 +17,8 @@ import { useOnline } from "./online.js";
 import { Sidebar, Icon } from "./components/Sidebar.jsx";
 import { useSidebar } from "./sidebarState.js";
 
+// Chat and Mucarito Agent have their own sidebar entries; these are the other workspaces.
 const WORKSPACES = [
-  { id: "chat", label: "Chat" },
   { id: "workbench", label: "Workbench" },
   { id: "sources", label: "Sources" },
   { id: "gis", label: "GIS" },
@@ -63,7 +64,8 @@ export function App() {
   const [activeId, setActiveId] = useState(() => stored("mucaro.activeConversation", null));
   const [filter, setFilter] = useState("");
   const sidebar = useSidebar();
-  const [tasksOpen, setTasksOpen] = useState(false);
+  // What the agent is doing and what it waits on, for the sidebar badge. Read with the activity poll, never per render.
+  const [agentOverview, setAgentOverview] = useState(null);
   const [modes, setModes] = useState(null);
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...stored("mucaro.options", {}) }));
   const [message, setMessage] = useState("");
@@ -125,11 +127,22 @@ export function App() {
     }
   }, [loadConversations]);
 
+  const loadAgentOverview = useCallback(async () => {
+    try {
+      const payload = await api.agentOverview();
+      // Same object when nothing moved, so a quiet poll causes no re-render. Counts are compared too: a scheduled
+      // run that starts and finishes between two polls changes them even though the agent reads idle both times.
+      setAgentOverview((current) => (current && agentPulse(current) === agentPulse(payload) ? current : payload));
+    } catch {
+      /* surfaced by the health banner */
+    }
+  }, []);
+
   // Startup and Retry: decides between ready and unreachable.
   const checkHealth = useCallback(async () => {
     try {
       await api.health();
-      const [modePayload] = await Promise.all([api.modes(), loadConversations()]);
+      const [modePayload] = await Promise.all([api.modes(), loadConversations(), loadAgentOverview()]);
       setModes(modePayload);
       offline.current = false;
       setHealth((current) => (current.state === "ok" && !current.offline ? current : { state: "ok" }));
@@ -137,7 +150,7 @@ export function App() {
       const issue = authIssueOf(err);
       setHealth((current) => (issue ? locked(current, issue) : { state: "error", error: err }));
     }
-  }, [loadConversations]);
+  }, [loadConversations, loadAgentOverview]);
 
   // Any call that finds the token refused (the computer restarted Mucaro and made a new one) sends the person to the gate.
   useEffect(() => onAuthIssue((reason) => setHealth((current) => locked(current, reason))), []);
@@ -243,9 +256,10 @@ export function App() {
     if (!serviceUp) return undefined;
     const timer = window.setInterval(() => {
       if (!document.hidden || notificationState() === "on") pollActivity();
+      if (!document.hidden) loadAgentOverview();
     }, busy ? ACTIVITY_POLL_MS : IDLE_ACTIVITY_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [busy, serviceUp, pollActivity]);
+  }, [busy, serviceUp, pollActivity, loadAgentOverview]);
   // Markers wait for the seen record, so a first load never flashes every finished chat as new.
   const attention = seen ? attentionCount(conversations, seen, openId) : 0;
   useEffect(() => persist("mucaro.options", options), [options]);
@@ -271,10 +285,11 @@ export function App() {
           setView(id);
           sidebar.closeOnMobile();
         }}
-        onOpenTasks={() => {
-          setTasksOpen(true);
+        onOpenAgent={() => {
+          setView("agent");
           sidebar.closeOnMobile();
         }}
+        agentBadge={agentBadge(agentOverview)}
         filter={filter}
         onFilter={setFilter}
         conversations={visible}
@@ -306,7 +321,7 @@ export function App() {
               {attention === 1 ? "1 other conversation has something new." : `${attention} other conversations have something new.`}
             </span>
           )}
-          <span className="brand-inline">Mucaro</span>
+          <span className="brand-inline">Múcaro AI</span>
         </div>
         {!online && health.state === "ok" && (
           <p className="device-offline banner" role="status" data-testid="device-offline">
@@ -327,13 +342,16 @@ export function App() {
             conversationId={activeId}
             onConversationCreated={(id) => setActiveId(id)}
             onConversationsChanged={loadConversations}
-            onOpenTasks={() => setTasksOpen(true)}
+            onOpenAgent={() => setView("agent")}
             announce={announce}
             modes={modes}
             defaultOptions={options}
             onDefaultModelChange={(model) => setOptions((current) => ({ ...current, ...model }))}
             onOpenMemory={() => setView("memory")}
           />
+        )}
+        {health.state === "ok" && view === "agent" && (
+          <AgentWorkspace options={options} announce={announce} reconnect={reconnect} appPulse={agentPulse(agentOverview)} onOpenConversation={openConversation} onAttentionChanged={loadAgentOverview} />
         )}
         {health.state === "ok" && view === "workbench" && <WorkbenchWorkspace announce={announce} />}
         {health.state === "ok" && view === "sources" && <SourcesWorkspace announce={announce} />}
@@ -345,7 +363,6 @@ export function App() {
         {health.state === "ok" && view === "artifacts" && <ArtifactsWorkspace announce={announce} />}
         {health.state === "ok" && view === "settings" && <SettingsWorkspace options={options} onOptionsChange={setOptions} announce={announce} />}
       </main>
-      {tasksOpen && <TasksDrawer onClose={() => setTasksOpen(false)} options={options} onOpenConversation={openConversation} />}
       <div className="sr-only" role="status" aria-live="polite">{message}</div>
     </div>
   );

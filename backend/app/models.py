@@ -259,6 +259,29 @@ class ScheduleUpdate(BaseModel):
     enabled: bool | None = None
 
 
+class ProjectRepo(BaseModel):
+    repo_root: str = Field(default="", max_length=2000)
+    remote_repo: str | None = Field(default=None, max_length=200)
+
+
+class ProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    instructions: str = Field(default="", max_length=1800)
+    repo: ProjectRepo | None = None
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    instructions: str | None = Field(default=None, max_length=1800)
+    repo: ProjectRepo | None = None
+
+
+class ProjectLinkRequest(BaseModel):
+    kind: Literal["conversation", "schedule", "source"]
+    id: str = Field(min_length=1, max_length=200)
+    linked: bool = True
+
+
 class MessageEditRequest(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
     expected_revision: int = Field(default=0, ge=0)

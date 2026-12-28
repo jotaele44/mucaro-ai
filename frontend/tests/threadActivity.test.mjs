@@ -103,3 +103,10 @@ test("a conversation the list has not seen asks for a full reload", () => {
   assert.equal(applyActivity([row("a")], { z: { ...idle, state: "RUNNING" } }).stale, true);
   assert.deepEqual(applyActivity(null, null), { rows: [], stale: false });
 });
+
+test("a paused run is shown without asking for attention or keeping the list polled", () => {
+  const paused = row("a", { state: "PAUSED", ...done("r1") });
+  assert.deepEqual(threadMarker(paused, {}), { kind: "paused", label: "Paused", attention: false });
+  assert.equal(anyBusy([paused]), false);
+  assert.equal(attentionCount([paused], {}, null), 0);
+});

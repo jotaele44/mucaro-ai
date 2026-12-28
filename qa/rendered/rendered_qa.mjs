@@ -1,7 +1,8 @@
 // Rendered UI QA (MATRIX-015, MOB F01-F20): drives the real built UI against a real local
 // backend at desktop and iPhone widths, saves screenshots, runs axe, and writes a receipt.
-// Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--only-new] [--scenarios a,b]
+// Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--executable PATH] [--only-new] [--scenarios a,b]
 // --only-new runs just the resilience, streams, gate, lan, clipboard, activation and share scenarios; --scenarios picks some of them
+// (and can name `agent`, the Mucarito Agent scenario, which otherwise runs with the base scenarios)
 // (development aids: their receipts are marked partial).
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, webkit, devices } from "playwright";
@@ -24,6 +25,9 @@ const wantScenario = (name) => scenarioFilter.length === 0 || scenarioFilter.inc
 const browserName = argValue("--browser", "chromium");
 if (!["chromium", "webkit"].includes(browserName)) throw new Error(`Unsupported browser: ${browserName}`);
 const browserType = browserName === "webkit" ? webkit : chromium;
+// A browser build installed outside Playwright's own cache (a sandboxed CI image, for example).
+const browserExecutable = argValue("--executable", process.env.MUCARO_QA_BROWSER_EXECUTABLE || "");
+const launchOptions = browserExecutable ? { executablePath: browserExecutable } : {};
 const python = argValue("--python", existsSync(path.join(ROOT, ".venv/bin/python")) ? path.join(ROOT, ".venv/bin/python") : "python3");
 const head = (() => {
   try {
@@ -100,6 +104,19 @@ async function shot(page, viewport, name) {
   const file = path.join(outDir, `${viewport}-${name}.png`);
   await page.screenshot({ path: file, fullPage: false });
   shots.push({ file: path.relative(ROOT, file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex") });
+}
+
+// Chat and Mucarito Agent have their own sidebar entries. Every other workspace is in the "Workspaces" group,
+// which starts closed and stays as the person left it.
+async function openWorkspace(page, label) {
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  if (label === "Chat") {
+    await nav.getByRole("button", { name: "New chat" }).click();
+    return;
+  }
+  const group = nav.getByRole("button", { name: "Workspaces", exact: true });
+  if ((await group.getAttribute("aria-expanded")) !== "true") await group.click();
+  await nav.getByRole("button", { name: label, exact: true }).click();
 }
 
 const lastRun = (page) => page.locator("article.run").last();
@@ -443,17 +460,47 @@ async function scenario(browser, base, viewport, contextOptions) {
   await confirm.getByRole("button", { name: "Keep it" }).click();
   await confirm.waitFor({ state: "detached" });
 
-  // Conversation menu and background tasks (F17, F18).
+  // Mucarito Agent (F18): the task list has one home, reached from the sidebar entry under the brand and New chat.
   await page.getByRole("button", { name: "Conversation menu" }).click();
-  await page.getByRole("menuitem", { name: "Background tasks" }).click();
-  const tasks = page.getByRole("dialog", { name: "Background tasks" });
-  await tasks.waitFor();
-  await tasks.locator(".task-row").first().waitFor();
-  check("background tasks list runs with metrics", viewport, (await tasks.locator(".task-row").count()) >= 4);
-  await tasks.getByRole("button", { name: "View transcript" }).first().click();
-  await tasks.locator(".transcript li").first().waitFor();
-  await shot(page, viewport, "11-tasks");
+  check("the conversation menu no longer carries a second task list", viewport, (await page.getByRole("menuitem", { name: /tasks/i }).count()) === 0);
   await page.keyboard.press("Escape");
+  if (viewport === "iphone") await page.getByRole("button", { name: "Open navigation" }).click();
+  {
+    const nav = page.getByRole("navigation", { name: "Primary" });
+    const brand = nav.locator(".brand");
+    const perch = nav.locator('[data-companion-perch="chat"]');
+    await brand.waitFor();
+    const [brandBox, newBox, agentBox, navBox, perchBox] = await Promise.all([
+      brand.boundingBox(), nav.getByRole("button", { name: "New chat" }).boundingBox(), page.getByTestId("agent-entry").boundingBox(), nav.boundingBox(), perch.boundingBox(),
+    ]);
+    check("the sidebar's upper-left identity reads Múcaro AI", viewport,
+      (await brand.innerText()).trim() === "Múcaro AI" && brandBox.y - navBox.y < 40 && brandBox.x - navBox.x < 40, JSON.stringify(brandBox));
+    check("Mucarito Agent sits directly beneath the identity and New chat", viewport,
+      brandBox.y < newBox.y && newBox.y < agentBox.y && agentBox.y - (newBox.y + newBox.height) < 12 && newBox.y - (brandBox.y + brandBox.height) < 24,
+      `brand ${Math.round(brandBox.y)}, new chat ${Math.round(newBox.y)}, agent ${Math.round(agentBox.y)}`);
+    check("the companion perch is reserved beside the brand and never takes a click", viewport,
+      perchBox && perchBox.width >= 24 && perchBox.x >= brandBox.x && Math.abs(perchBox.y + perchBox.height / 2 - (brandBox.y + brandBox.height / 2)) < 12 &&
+        (await perch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none", JSON.stringify(perchBox));
+    check("the main sidebar entries are at least 44px tall", viewport, newBox.height >= 44 && agentBox.height >= 44, `${newBox.height} / ${agentBox.height}`);
+  }
+  await page.getByTestId("agent-entry").click();
+  await page.getByRole("heading", { name: "Mucarito Agent", level: 1 }).waitFor();
+  if (viewport === "iphone") {
+    await page.waitForFunction(() => document.querySelector(".sidebar").getBoundingClientRect().right <= 0, null, { timeout: 5000 }).catch(() => {});
+  }
+  const agentTabs = page.getByRole("tablist", { name: "Mucarito Agent sections" }).getByRole("tab");
+  check("Mucarito Agent has Overview, Tasks, Projects, Automations, Approvals and Activity", viewport,
+    (await agentTabs.allInnerTexts()).map((text) => text.replace(/\s*\d+$/, "").trim()).join(",") === "Overview,Tasks,Projects,Automations,Approvals,Activity");
+  await page.getByTestId("agent-state").waitFor();
+  await shot(page, viewport, "11-agent-overview");
+  axeRuns.push(await axe(page, viewport, "agent-overview"));
+  await page.getByRole("tab", { name: /^Tasks/ }).click();
+  await page.getByTestId("agent-task").first().waitFor();
+  check("the agent lists every run as a task with its state (F18)", viewport, (await page.getByTestId("agent-task").count()) >= 4);
+  await page.getByRole("button", { name: "View record" }).first().click();
+  await page.locator(".transcript li").first().waitFor();
+  await shot(page, viewport, "11-tasks");
+  axeRuns.push(await axe(page, viewport, "agent-tasks"));
 
   // Workspaces (TGT-003, TGT-032, TGT-033).
   const openNav = async () => {
@@ -470,7 +517,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   const drawerStates = [];
   await openNav();
   if (viewport === "iphone") await shot(page, viewport, "12-nav-open");
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Sources", exact: true }).click();
+  await openWorkspace(page, "Sources");
   await page.getByRole("heading", { name: "Sources" }).waitFor();
   await page.locator(".source-row").nth(1).waitFor();
   check("sources workspace lists ingested sources", viewport, (await page.locator(".source-row").count()) >= 2);
@@ -481,7 +528,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   axeRuns.push(await axe(page, viewport, "sources"));
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Memory", exact: true }).click();
+  await openWorkspace(page, "Memory");
   await page.getByLabel("Remember").fill("Prefer tables for comparisons");
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByText("Prefer tables for comparisons").waitFor();
@@ -490,14 +537,14 @@ async function scenario(browser, base, viewport, contextOptions) {
   await shot(page, viewport, "14-memory");
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Provenance", exact: true }).click();
+  await openWorkspace(page, "Provenance");
   await page.getByText(/Verified \(\d+ events\)/).waitFor();
   check("provenance shows a verified audit chain", viewport, true);
   drawerStates.push(await drawerClosed());
   await shot(page, viewport, "15-provenance");
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Workbench", exact: true }).click();
+  await openWorkspace(page, "Workbench");
   await page.getByRole("heading", { name: "Workbench" }).waitFor();
   await page.getByLabel("Objective").fill("Reconcile a bounded local-first workbench");
   await page.getByLabel("Capability scope").fill("GIS, OCR, coding");
@@ -538,7 +585,7 @@ async function scenario(browser, base, viewport, contextOptions) {
   axeRuns.push(await axe(page, viewport, "workbench"));
 
   await openNav();
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+  await openWorkspace(page, "Settings");
   await page.getByText("What works offline").waitFor();
   check("settings shows model choice and offline capabilities", viewport, (await page.getByRole("radio", { name: /openai_compatible_local/ }).count()) === 1);
   drawerStates.push(await drawerClosed());
@@ -802,7 +849,7 @@ async function launchTokenScenario(browser, viewport) {
     const relisted = page.waitForResponse((res) => new URL(res.url()).pathname === "/conversations");
     await page.reload();
     check("reload keeps the launch session authorized", viewport, (await relisted).status() === 200);
-    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+    await openWorkspace(page, "Settings");
     const managed = await page.getByText("created a fresh token for this launch").isVisible().catch(() => false);
     const tokenField = await page.getByLabel("Token", { exact: true }).count();
     check("Settings shows the launch token as app-managed (no token field)", viewport, managed && tokenField === 0);
@@ -833,6 +880,172 @@ async function guarded(label, viewport, body) {
   } catch (err) {
     check(`${label}: scenario ran to completion`, viewport, false, String(err.message || err).split("\n")[0]);
   }
+}
+
+// Mucarito Agent: task controls, the approval lifecycle and projects, driven through the rendered workspace against
+// the real service. Its own chats are created and removed here so the other scenarios' counts are untouched.
+async function agentScenario(browser, base, viewport, profile, axeResults) {
+  await guarded("Mucarito Agent", viewport, async () => {
+    const post = (route, body) => fetch(`${base}${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }).then((res) => res.json());
+    const chat = await post("/conversations", { title: `Agent QA ${viewport}` });
+    const chatId = chat.conversation_id;
+    const submitted = await post(`/conversations/${chatId}/messages`, { prompt: "/status" });
+    const runId = submitted.run.run_id;
+    await waitServerRun(base, runId, ["AWAITING_APPROVAL"]);
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    const consoleErrors = [];
+    page.on("console", (msg) => msg.type() === "error" && consoleErrors.push(msg.text()));
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    const phone = viewport.includes("iphone");
+    const state = (id) => fetch(`${base}/work-runs/${id}/events`).then((res) => res.json()).then((payload) => payload.run.state);
+    const task = page.getByTestId("agent-task").filter({ hasText: "/status" }).first();
+    try {
+      await page.goto("/");
+      await page.locator("#composer-input").waitFor();
+      check("the page title reads Múcaro AI", viewport, (await page.title()) === "Múcaro AI", await page.title());
+      if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
+      const entry = page.getByTestId("agent-entry");
+      await entry.locator(".nav-badge").waitFor({ timeout: 10000 });
+      check("the agent entry shows how many items need the person, with a text alternative", viewport,
+        /\d/.test(await entry.locator(".nav-badge").innerText()) && /need/.test(await entry.locator(".nav-badge .sr-only").innerText()));
+      check("the chat composer stays free of task controls", viewport,
+        (await page.locator("main").getByRole("button", { name: /^(Pause|Retry)$/ }).count()) === 0 && (await page.locator("main").getByRole("tab").count()) === 0);
+      await entry.click();
+      await page.getByRole("heading", { name: "Mucarito Agent", level: 1 }).waitFor();
+      check("the agent entry is marked as the current page", viewport, (await entry.getAttribute("aria-current")) === "page");
+      check("the agent reports that it needs the person", viewport, (await page.getByTestId("agent-state").innerText()).trim() === "Needs you");
+      check("the overview itemises what is waiting", viewport, /wait(s)? for your approval/.test(await page.getByTestId("agent-attention").innerText()));
+      const agentPerch = page.locator('[data-companion-perch="agent"]');
+      check("the agent header reserves the companion's landing place", viewport,
+        (await agentPerch.count()) === 1 && (await agentPerch.boundingBox()).width >= 24 && (await agentPerch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none");
+
+      // Tabs by keyboard: arrows move and select, End and Home jump, only the selected tab is in the tab order.
+      const selected = () => page.getByRole("tab", { selected: true }).innerText().then((text) => text.replace(/\s*\d+$/, "").trim());
+      await page.getByRole("tab", { name: /^Overview/ }).focus();
+      await page.keyboard.press("ArrowRight");
+      const afterRight = await selected();
+      const focusFollows = await page.evaluate(() => document.activeElement?.getAttribute("aria-selected") === "true");
+      await page.keyboard.press("End");
+      const afterEnd = await selected();
+      await page.keyboard.press("ArrowRight");
+      const wrapped = await selected();
+      await page.keyboard.press("Home");
+      const inTabOrder = await page.getByRole("tab").evaluateAll((tabs) => tabs.filter((tab) => tab.tabIndex === 0).length);
+      check("agent tabs work from the keyboard", viewport,
+        afterRight === "Tasks" && focusFollows && afterEnd === "Activity" && wrapped === "Overview" && inTabOrder === 1,
+        `right=${afterRight}, focus=${focusFollows}, end=${afterEnd}, wrap=${wrapped}, tabbable=${inTabOrder}`);
+      const panelLabelled = await page.getByRole("tabpanel").evaluate((panel) => document.getElementById(panel.getAttribute("aria-labelledby"))?.getAttribute("role") === "tab");
+      check("the tab panel is named by its tab", viewport, panelLabelled);
+
+      // Pause holds a waiting task without deciding anything; resume puts it back where it was.
+      await page.getByRole("tab", { name: /^Tasks/ }).click();
+      await task.waitFor();
+      check("a waiting task offers Pause and Stop, not Retry", viewport,
+        (await task.getByRole("button", { name: "Pause" }).count()) === 1 && (await task.getByRole("button", { name: "Stop" }).count()) === 1 && (await task.getByRole("button", { name: "Retry" }).count()) === 0);
+      check("progress counts finished actions from the record", viewport, /0 of 1 action finished/.test(await task.innerText()));
+      await task.getByRole("button", { name: "Pause" }).click();
+      await page.locator('[data-testid="agent-task"][data-state="PAUSED"]').filter({ hasText: "/status" }).waitFor();
+      const pausedCalls = (await (await fetch(`${base}/agent/approvals`)).json()).proposed.filter((call) => call.conversation_id === chatId);
+      check("Pause moves the task to Paused and leaves its proposed action undecided", viewport,
+        (await state(runId)) === "PAUSED" && pausedCalls.length === 1 && pausedCalls[0].status === "PENDING_APPROVAL");
+      await shot(page, viewport, "agent-task-paused");
+      await task.getByRole("button", { name: "Resume" }).click();
+      await page.locator('[data-testid="agent-task"][data-state="AWAITING_APPROVAL"]').filter({ hasText: "/status" }).waitFor();
+      check("Resume returns the task to where it was waiting", viewport, (await state(runId)) === "AWAITING_APPROVAL");
+
+      // Approval from the agent: bound to the digest shown, then authorized, executed and confirmed by the audit record.
+      await page.getByRole("tab", { name: /^Approvals/ }).click();
+      const proposed = page.locator('[data-testid="agent-approval"][data-stage="proposed"]').first();
+      await proposed.waitFor();
+      await proposed.locator("summary").click();
+      const shownDigest = (await proposed.locator(".approval-details").innerText()).match(/sha256 ([0-9a-f]{64})/)?.[1];
+      check("a proposed action shows its exact arguments and their SHA-256", viewport, shownDigest === pausedCalls[0].arguments_sha256, String(shownDigest));
+      check("nothing has run before approval", viewport, (await (await fetch(`${base}/agent/approvals`)).json()).verified.every((call) => call.conversation_id !== chatId));
+      await shot(page, viewport, "agent-approval-proposed");
+      axeResults?.push(await axe(page, viewport, "agent-approvals"));
+      const approval = page.waitForRequest((req) => req.method() === "POST" && /\/tools\/requests\/[^/]+\/approve$/.test(new URL(req.url()).pathname));
+      await proposed.getByRole("button", { name: /^Approve / }).click();
+      const sentDigest = JSON.parse((await approval).postData() || "{}").arguments_sha256;
+      check("Approve sends the digest that was shown (no blanket approval)", viewport, sentDigest === shownDigest, String(sentDigest));
+      await waitServerRun(base, runId, ["COMPLETED"]);
+      const verifiedRow = page.locator('[data-testid="agent-approval"][data-stage="verified"]').first();
+      check("an approved action is shown as Verified only once the audit record confirms it ran", viewport,
+        (await appears(verifiedRow)) && /intact/.test(await page.getByTestId("agent-audit-chain").innerText()));
+
+      // Stop, then Retry: the request is sent again as a new task and asks for approval again.
+      const second = (await post(`/conversations/${chatId}/messages`, { prompt: "/status" })).run.run_id;
+      await waitServerRun(base, second, ["AWAITING_APPROVAL"]);
+      await page.getByRole("tab", { name: /^Tasks/ }).click();
+      const waiting = page.locator('[data-testid="agent-task"][data-state="AWAITING_APPROVAL"]').filter({ hasText: "/status" }).first();
+      await waiting.waitFor();
+      await waiting.getByRole("button", { name: "Stop" }).click();
+      await waitServerRun(base, second, ["CANCELLED", "INTERRUPTED"]);
+      const stopped = page.locator('[data-testid="agent-task"][data-state="CANCELLED"], [data-testid="agent-task"][data-state="INTERRUPTED"]').filter({ hasText: "/status" }).first();
+      await stopped.waitFor();
+      await stopped.getByRole("button", { name: "Retry" }).click();
+      const retried = page.locator('[data-testid="agent-task"][data-state="AWAITING_APPROVAL"]').filter({ hasText: "retry of an earlier task" }).first();
+      const retryShown = await appears(retried);
+      const open = (await (await fetch(`${base}/agent/approvals`)).json()).proposed.filter((call) => call.conversation_id === chatId);
+      check("Retry starts a new task that waits for a fresh approval", viewport, retryShown && open.length === 1 && open[0].tool_call_id !== pausedCalls[0].tool_call_id,
+        `shown=${retryShown}, waiting=${open.length}, states=${(await page.getByTestId("agent-task").evaluateAll((rows) => rows.map((row) => row.dataset.state))).join(",")}`);
+      await shot(page, viewport, "agent-task-retried");
+      await page.getByRole("tab", { name: /^Approvals/ }).click();
+      const again = page.locator('[data-testid="agent-approval"][data-stage="proposed"]').first();
+      await again.waitFor();
+      await again.getByRole("button", { name: /^Decline / }).click();
+      check("a declined action is closed and never runs", viewport,
+        (await appears(page.locator('[data-testid="agent-approval"][data-stage="closed"]').first())) &&
+          (await (await fetch(`${base}/agent/approvals`)).json()).proposed.every((call) => call.conversation_id !== chatId));
+
+      // Activity: the model, tools and sources each task's record holds, and the audit log.
+      await page.getByRole("tab", { name: /^Activity/ }).click();
+      const activity = page.getByTestId("agent-activity-run").first();
+      await activity.waitFor();
+      check("activity shows model, tools and sources per task, and the tool audit log", viewport,
+        /Model/.test(await activity.innerText()) && /Sources cited/.test(await activity.innerText()) &&
+          (await page.getByRole("list", { name: "Tool audit log, newest first" }).locator("li").count()) >= 3);
+      await shot(page, viewport, "agent-activity");
+
+      // Projects: instructions and links; deleting a project keeps its chats.
+      await page.getByRole("tab", { name: /^Projects/ }).click();
+      const projectName = `QA project ${viewport}`;
+      await page.getByLabel("New project").fill(projectName);
+      await page.getByRole("button", { name: "Create project" }).click();
+      const detail = page.getByTestId("agent-project-detail");
+      await detail.waitFor();
+      await detail.getByLabel("Instructions").fill("Answer in two sentences.");
+      await detail.getByRole("button", { name: "Save project" }).click();
+      await detail.getByLabel("Add a chat").selectOption({ label: `Agent QA ${viewport}` });
+      await detail.getByRole("button", { name: "Link", exact: true }).first().click();
+      await detail.getByRole("button", { name: `Unlink Agent QA ${viewport}` }).waitFor();
+      const saved = (await (await fetch(`${base}/projects`)).json()).projects.find((row) => row.name === projectName);
+      check("a project keeps instructions and links a chat", viewport,
+        saved?.instructions === "Answer in two sentences." && saved.conversation_ids.includes(chatId));
+      check("a project's task history is the history of its chats", viewport, (await appears(detail.locator(".task-row").filter({ hasText: "/status" }).first())));
+      await shot(page, viewport, "agent-project");
+      axeResults?.push(await axe(page, viewport, "agent-projects"));
+      await detail.getByRole("button", { name: "Delete project…" }).click();
+      await page.getByRole("dialog", { name: "Delete project?" }).getByRole("button", { name: "Delete project", exact: true }).click();
+      await page.getByRole("dialog", { name: "Delete project?" }).waitFor({ state: "detached" });
+      const afterDelete = await (await fetch(`${base}/projects`)).json();
+      const chats = (await (await fetch(`${base}/conversations`)).json()).conversations.map((row) => row.conversation_id);
+      check("deleting a project removes only the project", viewport, afterDelete.projects.every((row) => row.name !== projectName) && chats.includes(chatId));
+
+      // Automations reuse the one schedules list; a task's chat opens from the agent.
+      await page.getByRole("tab", { name: /^Automations/ }).click();
+      check("automations show the schedules list and say approvals still wait", viewport,
+        (await appears(page.getByRole("heading", { name: "Scheduled" }))) && (await page.getByText(/each one still waits for you/).count()) === 1);
+      await page.getByRole("tab", { name: /^Tasks/ }).click();
+      await page.getByTestId("agent-task").filter({ hasText: "/status" }).first().getByRole("button", { name: "Open chat" }).click();
+      check("Open chat moves from the agent to that task's conversation", viewport,
+        (await appears(page.locator("#composer-input"))) && (await appears(page.getByRole("heading", { name: `Agent QA ${viewport}` }))));
+      check("Mucarito Agent has no console errors", viewport, consoleErrors.length === 0, consoleErrors.join(" | "));
+    } finally {
+      await context.close();
+      await fetch(`${base}/conversations/${chatId}`, { method: "DELETE" }).catch(() => {});
+    }
+  });
 }
 
 // INV-021: an answer says which saved memory and how much of this chat it used, and the Memory workspace
@@ -932,7 +1145,7 @@ async function modelAttributionScenario(browser) {
           check("a tool call the model proposed is labelled as the model's request (TGT-014)", viewport, kicker === "The model wants to run an action", kicker);
           await shot(page, viewport, "model-attribution");
           if (viewport === "attribution-iphone") await page.getByRole("button", { name: "Open navigation" }).click();
-          await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Provenance", exact: true }).click();
+          await openWorkspace(page, "Provenance");
           const row = page.locator(".tool-row").filter({ hasText: "source_library.status" }).first();
           await row.waitFor({ timeout: 10000 });
           await row.locator("summary").click();
@@ -969,12 +1182,12 @@ async function deviceOfflineScenario(browser, base, viewport, profile) {
     }, value);
     const openSettings = async () => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+      await openWorkspace(page, "Settings");
       await page.getByText("What works offline").waitFor();
     };
     const openChat = async () => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Chat", exact: true }).click();
+      await openWorkspace(page, "Chat");
       await page.locator("#composer-input").waitFor();
     };
     try {
@@ -1021,7 +1234,7 @@ async function modelStoreScenario(browser, base, viewport, profile) {
       await page.goto("/");
       await page.locator("#composer-input").waitFor();
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+      await openWorkspace(page, "Settings");
       const store = page.getByTestId("model-store");
       await store.waitFor();
       check("Settings has a model store panel that says the store is empty (SD-015)", viewport, await appears(page.getByTestId("model-store-empty")));
@@ -1135,7 +1348,7 @@ async function modelApiScenario(browser, base, viewport, profile) {
       await page.goto("/");
       await page.locator("#composer-input").waitFor();
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+      await openWorkspace(page, "Settings");
       const panel = page.getByTestId("model-api-panel");
       await panel.waitFor();
       const toggle = page.getByTestId("model-api-switch");
@@ -1226,7 +1439,7 @@ async function specializedWorkspacesScenario(browser, base, viewport, profile, a
     const page = await context.newPage();
     const open = async (label) => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: label, exact: true }).click();
+      await openWorkspace(page, label);
     };
     // Request, allow (bound to the digest shown) and run one call from a workspace; returns the call row.
     const requestAllowRun = async (workspaceId, fieldLabel, value, button) => {
@@ -1409,16 +1622,15 @@ async function resilienceScenario(browser, base) {
 
       // M1: a sheet keeps the focus the person gave it while the app re-renders around it.
       await page.getByRole("button", { name: "Conversation menu" }).click();
-      await page.getByRole("menuitem", { name: "Background tasks" }).click();
-      const tasks = page.getByRole("dialog", { name: "Background tasks" });
-      await tasks.locator(".task-row").first().waitFor();
-      await tasks.getByRole("button", { name: "View transcript" }).first().focus();
+      await page.getByRole("menuitem", { name: "Delete…" }).click();
+      const sheet = page.getByRole("dialog", { name: "Delete conversation?" });
+      await sheet.getByRole("button", { name: "Keep it" }).focus();
       const focusBefore = await page.evaluate(describeActive);
       await page.waitForTimeout(5200);
       const focusAfter = await page.evaluate(describeActive);
       check("focus inside an open sheet is not reset in the background (M1)", "desktop", focusBefore === focusAfter && focusBefore.startsWith("button"), `${focusBefore} -> ${focusAfter}`);
       await page.keyboard.press("Escape");
-      await tasks.waitFor({ state: "detached" });
+      await sheet.waitFor({ state: "detached" });
 
       // M2: an idle, healthy app does not re-render.
       await page.waitForTimeout(1500);
@@ -1540,7 +1752,7 @@ async function resilienceScenario(browser, base) {
       await page.locator("#composer-input").waitFor();
       const nav = page.getByRole("navigation", { name: "Primary" });
 
-      await nav.getByRole("button", { name: "Sources", exact: true }).click();
+      await openWorkspace(page, "Sources");
       await page.locator('input[type="file"]').setInputFiles({ name: "qa-temp-source.txt", mimeType: "text/plain", buffer: Buffer.from("QA temporary source about lineage.") });
       const row = page.locator(".source-row", { hasText: "qa-temp-source.txt" });
       await row.waitFor({ timeout: 15000 });
@@ -1582,7 +1794,7 @@ async function resilienceScenario(browser, base) {
       }
       check("revoking folder access asks first: Keep it keeps it, confirming revokes (M5)", "desktop", askedToRevoke && keptGrant && revokedOnConfirm, `asked: ${askedToRevoke}, kept after Keep it: ${keptGrant}, revoked after confirming: ${revokedOnConfirm}`);
 
-      await nav.getByRole("button", { name: "Memory", exact: true }).click();
+      await openWorkspace(page, "Memory");
       await page.getByLabel("Remember").fill("qa temp memory");
       await page.getByRole("button", { name: "Save", exact: true }).click();
       const deleteMemory = page.getByRole("button", { name: "Delete memory: qa temp memory" });
@@ -1804,7 +2016,7 @@ async function tokenGateScenario(browser) {
         // The computer restarts Mucaro and mints a new token: the next call is refused and the gate comes back.
         await page.route("**/sources", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: { status: "ERROR_OPERATOR_AUTH_REQUIRED", detail: "Operator token required for this local action." } }) }));
         await page.getByRole("button", { name: "Open navigation" }).click();
-        await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Sources", exact: true }).click();
+        await openWorkspace(page, "Sources");
         const regated = await appears(gateHeading(page));
         const explained = await appears(refusalAlert(page), { timeout: 3000 });
         check("a token that stops working sends the person back to the gate with an explanation (M7)", "iphone", regated && explained, `gate: ${regated}, explained: ${explained}`);
@@ -1907,7 +2119,7 @@ async function lanScenario(browser, address) {
         const opened = await appears(linkPage.locator("#composer-input"), { timeout: 15000 });
         check("the phone link with the token in its fragment opens the app (M7)", "iphone", opened && !linkPage.url().includes("token="), `opened: ${opened}, address bar: ${linkPage.url().replace(token, "<token>")}`);
         await linkPage.getByRole("button", { name: "Open navigation" }).click();
-        await linkPage.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Settings", exact: true }).click();
+        await openWorkspace(linkPage, "Settings");
         const warned = await appears(cleartextNotice(linkPage));
         check("Settings says a network connection over http is not encrypted (M7)", "iphone", warned);
         await shot(linkPage, "iphone", "21-cleartext-notice");
@@ -2327,7 +2539,7 @@ let browserVersion = null;
 try {
   if (!(await waitForHealth(base))) throw new Error(`backend did not start:\n${backend.log()}`);
   await seed(base);
-  const browser = await browserType.launch();
+  const browser = await browserType.launch(launchOptions);
   browserVersion = browser.version();
   if (!onlyNew) {
     axeResults.push(...(await scenario(browser, base, "desktop", { viewport: { width: 1440, height: 900 } })));
@@ -2359,6 +2571,12 @@ try {
     await modelStoreScenario(browser, base, "models-iphone", iphoneProfile());
     await modelApiScenario(browser, base, "model-api-desktop", desktopProfile());
     await modelApiScenario(browser, base, "model-api-iphone", iphoneProfile());
+  }
+  if (!onlyNew || scenarioFilter.includes("agent")) {
+    await agentScenario(browser, base, "agent-desktop", desktopProfile(), axeResults);
+    await agentScenario(browser, base, "agent-iphone", iphoneProfile(), axeResults);
+  }
+  if (!onlyNew) {
     const headers = (await fetch(`${base}/`)).headers;
     check("security headers served with the UI", "desktop", headers.get("x-frame-options") === "DENY" && (headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"));
   }

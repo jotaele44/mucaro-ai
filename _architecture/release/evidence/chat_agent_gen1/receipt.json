@@ -1,0 +1,449 @@
+{
+  "schema_version": "mucaro-chat-agent-evidence/1.0",
+  "program": "MUCARO AI",
+  "project": "CHAT_WORKSPACE_AND_MUCARITO_AGENT",
+  "generation": "GEN1",
+  "artifact_class": "EVIDENCE_RECEIPT_NOT_CERTIFICATION",
+  "created_utc": "2026-12-28T04:40:15Z",
+  "build_lineage": {
+    "repository": "jotaele44/mucaro-ai",
+    "branch": "claude/dreamy-pascal-ya37xa",
+    "pull_request": 432,
+    "base_sha": "c550d2d87bb804c331ce9d7cc2edb9a46eca4898",
+    "source_head_sha": "cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+    "source_tree_sha": "f90a57c0d82c83d82c519e77550ae3a95ea30b4d",
+    "note": "This file is committed after source_head_sha and changes no application code: the commit that adds it differs from source_head_sha only by this file.",
+    "commits": [
+      {
+        "sha": "53fa07736c5dfafa02d171a6ea675b87b24b64e5",
+        "subject": "Add pause, resume and retry to work runs"
+      },
+      {
+        "sha": "27942701227725aaf575d6f6451141eaf3368c0c",
+        "subject": "Add projects store and the agent read model"
+      },
+      {
+        "sha": "9f11fba6a7ce0d8ce0e008aa00e9c992884b6047",
+        "subject": "Add Mucarito Agent workspace and reorganise the sidebar around Múcaro AI"
+      },
+      {
+        "sha": "cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+        "subject": "Document Mucarito Agent and its keyboard behaviour"
+      }
+    ]
+  },
+  "gate": {
+    "requested": "VERIFIED_ISOLATED_SUCCESSOR",
+    "reached": "ISOLATED_SUCCESSOR_VERIFIED_EXCEPT_COMPANION",
+    "merged": false,
+    "production_promotion": "WITHHELD_PENDING_SEPARATE_AUTHORIZATION",
+    "reason": "Every delivered item below has passing evidence. The Mucarito companion placement and flight are not delivered, so the requested gate is not claimed in full."
+  },
+  "deliverables": [
+    {
+      "id": 1,
+      "name": "Architecture inventory",
+      "status": "DELIVERED",
+      "evidence": "Pull request description; baseline table in the approved plan. Finding: no companion sprite, animation, Home page or orbit code on main or on any of 203 remote branch tips."
+    },
+    {
+      "id": 2,
+      "name": "Chat redesign",
+      "status": "DELIVERED",
+      "evidence": "frontend/src/components/Sidebar.jsx, App.jsx; rendered checks on brand, New chat, searchable chats, collapsible sidebar, offline and error states."
+    },
+    {
+      "id": 3,
+      "name": "Agent sidebar integration",
+      "status": "DELIVERED",
+      "evidence": "Rendered checks 'the sidebar's upper-left identity reads Múcaro AI' and 'Mucarito Agent sits directly beneath the identity and New chat', desktop and iPhone widths, both engines."
+    },
+    {
+      "id": 4,
+      "name": "Agent workspace",
+      "status": "DELIVERED",
+      "evidence": "frontend/src/components/agent/*; agent scenario (Overview, Tasks, Projects, Automations, Approvals, Activity)."
+    },
+    {
+      "id": 5,
+      "name": "Shared identity and memory integration",
+      "status": "DELIVERED",
+      "evidence": "backend/tests/test_projects.py::test_project_instructions_reach_the_linked_chat_through_memory_selection_only (no second memory store); one model setup and one permission path shared with chat."
+    },
+    {
+      "id": 6,
+      "name": "Task lifecycle and permission architecture",
+      "status": "DELIVERED",
+      "evidence": "backend/tests/test_work_run_pause.py (14 tests), test_agent_overview.py (7 tests); rendered checks on pause, resume, stop, retry and digest-bound approval."
+    },
+    {
+      "id": 7,
+      "name": "Mucarito transition (Chat perch, Agent position, continuous flight)",
+      "status": "BLOCKED",
+      "evidence": "Companion sources are not in the repository and could not be read from the owner's computer in this session. No artwork or animation was invented. Reserved: data-companion-perch=\"chat\" beside the brand and data-companion-perch=\"agent\" in the Agent header (rendered checks confirm both exist, hold their size and take no pointer events)."
+    },
+    {
+      "id": 8,
+      "name": "Automated regression suite",
+      "status": "DELIVERED",
+      "evidence": "See suites."
+    },
+    {
+      "id": 9,
+      "name": "Native macOS QA candidate",
+      "status": "DELIVERED_CI_BUILD",
+      "evidence": "macos-app workflow run 52225185695 on macos-15: app built, ad-hoc signed, installed from the zip, opened through LaunchServices and verified end to end; the window screenshot shows the new sidebar. Not exercised by a person on a physical Mac; not Developer ID signed or notarized."
+    },
+    {
+      "id": 10,
+      "name": "Evidence package",
+      "status": "DELIVERED",
+      "evidence": "This file."
+    }
+  ],
+  "suites": {
+    "backend_pytest": {
+      "where": "local container, Python 3.13",
+      "command": "PYTHONPATH=.:backend python -m pytest backend/tests -q",
+      "at_sha": "2794270 (backend unchanged afterwards)",
+      "passed": 2536,
+      "skipped": 8,
+      "failed": 0,
+      "failures": []
+    },
+    "frontend_node_tests": {
+      "where": "local container, Node 22",
+      "command": "npm run build (frontend)",
+      "passed": 85,
+      "failed": 0,
+      "failures": []
+    },
+    "json_validation": {
+      "command": "python scripts/validate_json.py",
+      "result": "JSON_OK checked=50"
+    },
+    "flagpole_inventory": {
+      "command": "python scripts/mucaro.py flagpole inventory verify --require-clean --format text",
+      "result": "FLAGPOLE_INVENTORY_OK"
+    },
+    "desktop_package_self_test": {
+      "command": "python scripts/package_desktop.py --self-test",
+      "result": "DESKTOP_PACKAGE_READY"
+    },
+    "rendered_qa_chromium_local": {
+      "where": "local container",
+      "status": "RENDERED_QA_PASS",
+      "head_sha": "9f11fba6a7ce0d8ce0e008aa00e9c992884b6047",
+      "worktree_clean": true,
+      "browser": "chromium 159.0.8154.112",
+      "passed": 397,
+      "failed": 0,
+      "total": 397,
+      "agent_scenario": {
+        "passed": 56,
+        "total": 56
+      },
+      "screenshots": 88,
+      "serious_or_critical_axe_violations": 0,
+      "failures": [],
+      "receipt_sha256": "b32c6f587e55359c108f463e421a8b73664c55932c61590585d4bcb3a329502e",
+      "note": "Run at the commit before the documentation-only commit; application code identical to source_head_sha."
+    },
+    "rendered_qa_chromium_ci": {
+      "where": "GitHub Actions run 52225094501, ubuntu-24.04",
+      "status": "RENDERED_QA_PASS",
+      "head_sha": "cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+      "worktree_clean": true,
+      "browser": "chromium 160.0.8195.19",
+      "passed": 397,
+      "failed": 0,
+      "total": 397,
+      "agent_scenario": {
+        "passed": 56,
+        "total": 56
+      },
+      "screenshots": 88,
+      "serious_or_critical_axe_violations": 0,
+      "failures": [],
+      "artifact": "rendered-qa-chromium-cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+      "artifact_digest": "sha256:53190ecdef012337ccd9263eca8609b72096c20cedc6e2e2b896e4127760b1f2"
+    },
+    "rendered_qa_webkit_ci": {
+      "where": "GitHub Actions run 52225094501, ubuntu-24.04",
+      "status": "RENDERED_QA_PASS",
+      "head_sha": "cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+      "worktree_clean": true,
+      "browser": "webkit 27.2",
+      "passed": 396,
+      "failed": 0,
+      "total": 396,
+      "agent_scenario": {
+        "passed": 56,
+        "total": 56
+      },
+      "screenshots": 88,
+      "serious_or_critical_axe_violations": 0,
+      "failures": [],
+      "artifact": "rendered-qa-webkit-cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+      "artifact_digest": "sha256:f3eb77ab2ecd6a0159a0eb5b1a66ec2cdfcf6a46ae310e7df60b3ad8081a17bf"
+    },
+    "macos_app_ci": {
+      "where": "GitHub Actions run 52225185695, macos-15 (Apple Silicon), started by workflow_dispatch on this branch",
+      "build_status": "MACOS_APP_BUILD_OK",
+      "e2e_status": "MACOS_APP_E2E_PASS",
+      "e2e_mode": "MACOS_LAUNCHSERVICES",
+      "head_sha": "cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+      "version": "0.1.24",
+      "build_number": "1167",
+      "blocking_checks": [],
+      "app_archive_artifact": "mucaro-ai-macos-arm64-cd35e27e1d1c367a2e9c5d8ec40032ff4d671f3a",
+      "app_archive_digest": "sha256:e232c4d0436a88c40f5ade90a9bc716b06b0d397a919085a8701437f89c68655",
+      "evidence_artifact_digest": "sha256:b4fa45dd4dcf25f57b3786f486e941046f86926d993bed45b685007d71442212"
+    }
+  },
+  "exact_failures": [],
+  "defects_found_and_fixed_during_validation": [
+    "A work run approved for several actions ran all of them before honouring a pause; the pause check now sits between actions (backend/app/work_runs.py).",
+    "The Agent tab row collapsed to zero height above tall content (frontend/src/styles.css, .agent-tabs flex: none).",
+    "Tasks and Approvals could keep showing the moment before a run caught up after Retry or Approve; the sections now re-read when the service's counts change (AgentWorkspace.jsx)."
+  ],
+  "not_verified": [
+    "Mucarito companion: placement beside the brand, sprite atlas, expressions, sleep and wake, and flight between Chat and Agent (not delivered).",
+    "Home perch and Home-to-Chat transition: no Home page exists in this repository.",
+    "The packaged macOS app was verified by the CI workflow only, not by a person on a physical Mac; rendered QA runs in Playwright engines, not in the packaged WKWebView, apart from the workflow's single window screenshot.",
+    "iPhone width is emulated in desktop browser engines, not rendered on a phone.",
+    "A task surviving a service restart is covered by a backend test, not by a rendered check."
+  ],
+  "preserved": [
+    "Conversations, memory, sources and run history: schema 5 to 6 adds one table and changes no existing row (backend/tests/test_projects.py::test_a_version_5_database_gains_the_projects_table_and_keeps_its_rows).",
+    "Model engine, model selection, tool permissions and approval endpoints: unchanged.",
+    "frontend/public/favicon.png (the owl badge) is used as drawn; its bytes are unchanged."
+  ],
+  "source_hashes": [
+    {
+      "path": "README.md",
+      "change": "M",
+      "sha256": "eee8511ab48e5bed91cdcc43be9cdd004ef8e3097df29f9ce06cb4ed9668515e"
+    },
+    {
+      "path": "backend/app/agent_overview.py",
+      "change": "A",
+      "sha256": "48669ce64b0ae9748d79b93f4332418d2b723ecd1b37f85747e38a9a4a1ada34"
+    },
+    {
+      "path": "backend/app/db.py",
+      "change": "M",
+      "sha256": "a754f6be61a86adca16587bd8d10f68658b955212ec4cc0738226bb0c2273375"
+    },
+    {
+      "path": "backend/app/execution_entry.py",
+      "change": "M",
+      "sha256": "83ea9ffb75938b2c5d7966192d9d314a057ec1465049ffea76e2bfda3c407b42"
+    },
+    {
+      "path": "backend/app/governance_audit.py",
+      "change": "M",
+      "sha256": "c6c8e37994df87d1168bd80656062e135151ee29c0542ee0776f0c802292d95f"
+    },
+    {
+      "path": "backend/app/main.py",
+      "change": "M",
+      "sha256": "93d302763648413ffbbc5a7a5ca5cb02b3ed0dd0c860ebec8909a035d347d70b"
+    },
+    {
+      "path": "backend/app/models.py",
+      "change": "M",
+      "sha256": "15e96266f98300f51e60b0ca47f2dce55136a2fdcf64a34f471d4c854a945510"
+    },
+    {
+      "path": "backend/app/projects.py",
+      "change": "A",
+      "sha256": "dc01f2f33d56d4c4fd009cf437fc9a67fd433f9b20ae28c601a1e6e35a965bea"
+    },
+    {
+      "path": "backend/app/routes/__init__.py",
+      "change": "M",
+      "sha256": "ea22949c8c0043e03759fa3414e1b224c44d6113c5a05043485208b76a3a40cf"
+    },
+    {
+      "path": "backend/app/routes/agent.py",
+      "change": "A",
+      "sha256": "b99117c2536ec4f30a772cc838a3ee64eded2a21c960b38362baef7aa6c12262"
+    },
+    {
+      "path": "backend/app/routes/projects.py",
+      "change": "A",
+      "sha256": "95dbe2018dbdbcfb93b22c454becde74e964c50525f2a6d98dcdc6110c1d395d"
+    },
+    {
+      "path": "backend/app/routes/work_runs.py",
+      "change": "M",
+      "sha256": "ed36150ffea39552ce0a975dce709e03b65936c9013501813204fdbe96c7690e"
+    },
+    {
+      "path": "backend/app/services.py",
+      "change": "M",
+      "sha256": "9165713c2450ba63609309e0e1fb413e60838f7c1c1c53cc23929c290dbcfaa3"
+    },
+    {
+      "path": "backend/app/work_runs.py",
+      "change": "M",
+      "sha256": "ebdbd1117fc9b9fe6ac685681d6e0fbed47be60fffa592682bf97d4fe3ad0997"
+    },
+    {
+      "path": "backend/tests/test_agent_overview.py",
+      "change": "A",
+      "sha256": "a049a133ee8db76a34c7545dfbdfca559d91dc0445c79cca2e174f6512e42be0"
+    },
+    {
+      "path": "backend/tests/test_agent_storage_migration_v4.py",
+      "change": "M",
+      "sha256": "a1ead94a1c7872008e99bf8b26178d568af34923a19d5cb7125f856279d2f093"
+    },
+    {
+      "path": "backend/tests/test_agent_store_integration.py",
+      "change": "M",
+      "sha256": "20ad8d85b7a0b3a165583f4c54dd0fda00cc0fd9b6feeaacc3b2e5c28cb69961"
+    },
+    {
+      "path": "backend/tests/test_projects.py",
+      "change": "A",
+      "sha256": "f2d94ddedb7dd326b90b7328e81c76da00eb1554fe190d65bcb940d09a6228f7"
+    },
+    {
+      "path": "backend/tests/test_work_run_pause.py",
+      "change": "A",
+      "sha256": "d8fda1f0559a3936eb5284316c3c9a64d5641286b73806bd7d651549ba7a7f65"
+    },
+    {
+      "path": "docs/release/UI_ACCESSIBILITY.md",
+      "change": "M",
+      "sha256": "1b3f5289d064b3412cc9ebc79b3058eabbe3d50b6536575c04e1fbe5838d327f"
+    },
+    {
+      "path": "frontend/index.html",
+      "change": "M",
+      "sha256": "2422931692fc7d1657b6b257401c61ee0ab8c5948e8b5e6cf2d6b85d0b6c1f69"
+    },
+    {
+      "path": "frontend/package.json",
+      "change": "M",
+      "sha256": "02656d45d30fd3b01c56feddf01d8ec6bc3757d00c06be6fd98d478a7d36f59d"
+    },
+    {
+      "path": "frontend/src/App.jsx",
+      "change": "M",
+      "sha256": "885c655ad4757e5c297a36404fee7c51fcca0baae7d1dbfe1656cef2d768f3b2"
+    },
+    {
+      "path": "frontend/src/agentView.js",
+      "change": "A",
+      "sha256": "6bf759b47c3a6bc5e00a3562dd887e1f1509b5972f4668b177e9013378777e23"
+    },
+    {
+      "path": "frontend/src/api.js",
+      "change": "M",
+      "sha256": "b4ce6fd50d723ac6498bb37639c6c96d6034796aec4f8c69504029a797129bd1"
+    },
+    {
+      "path": "frontend/src/components/ChatView.jsx",
+      "change": "M",
+      "sha256": "211cb5dcd7c8f8a433349ddac36862c3372ef88db5403c7d34b947a09c431331"
+    },
+    {
+      "path": "frontend/src/components/RunBlock.jsx",
+      "change": "M",
+      "sha256": "750f0c22f40d4a42e680bc2b4588054a34e624eb15d58ad3c73bc06eaab0e3b9"
+    },
+    {
+      "path": "frontend/src/components/ScheduledTasks.jsx",
+      "change": "M",
+      "sha256": "9923d81509cd25a1949281ca233f9bf564d3651bfa618164cd4535bd0a17d46c"
+    },
+    {
+      "path": "frontend/src/components/Sidebar.jsx",
+      "change": "M",
+      "sha256": "ee912c7fc070890933214687bb82798ff764462da18b006afa8823e131d9fdac"
+    },
+    {
+      "path": "frontend/src/components/TasksDrawer.jsx",
+      "change": "D",
+      "sha256": null
+    },
+    {
+      "path": "frontend/src/components/agent/AgentActivity.jsx",
+      "change": "A",
+      "sha256": "baeee48005a2ee8b24f07182ef6fbf43c05fdec3064abe157e13e6f027a556dd"
+    },
+    {
+      "path": "frontend/src/components/agent/AgentApprovals.jsx",
+      "change": "A",
+      "sha256": "e09824629737f9ff96354caf3cf6a6733a455732dfd4143a5b5389318828cd19"
+    },
+    {
+      "path": "frontend/src/components/agent/AgentProjects.jsx",
+      "change": "A",
+      "sha256": "80765d498a6a8c1f634da0ddd274e11e37af7c6de537c080a1b2c83a6ba2d3cb"
+    },
+    {
+      "path": "frontend/src/components/agent/AgentTasks.jsx",
+      "change": "A",
+      "sha256": "3cd27309fbdb6b7004b7f30355f6421536109b9baf28aecb9723c787b7cd4119"
+    },
+    {
+      "path": "frontend/src/components/agent/AgentWorkspace.jsx",
+      "change": "A",
+      "sha256": "f8ac2dddfbb03c6f60dcc96b92e81844efaa4e369e6970e1817f998dc8210bfb"
+    },
+    {
+      "path": "frontend/src/components/agent/when.js",
+      "change": "A",
+      "sha256": "ec77740075f9bf2ab6ef7c0dd97d0ce85a68bfff1a62e5cd2ae879163a5e6981"
+    },
+    {
+      "path": "frontend/src/feed.js",
+      "change": "M",
+      "sha256": "bde37600d4d14a7e984c98c48a5d7bd9bffb7de5de4b01889d4a585df366d69d"
+    },
+    {
+      "path": "frontend/src/styles.css",
+      "change": "M",
+      "sha256": "4e79f7ac62235db7113c1c851a88de5c3da10e0bb8c039630c4fc1b767d7c466"
+    },
+    {
+      "path": "frontend/src/threadActivity.js",
+      "change": "M",
+      "sha256": "4cca83b3cc96b847a3171260a301bde237f95bd2f9c3ad5cdd1e546c9aac4001"
+    },
+    {
+      "path": "frontend/tests/agentView.test.mjs",
+      "change": "A",
+      "sha256": "2e7a51fc35bf1e257997ca4d7282c0dc796d45a354982c2021add6135ce711ba"
+    },
+    {
+      "path": "frontend/tests/threadActivity.test.mjs",
+      "change": "M",
+      "sha256": "c5c9f1974ffde329665fbb29ca47278a547ac0ccae179357ce12da95f39ead00"
+    },
+    {
+      "path": "frontend/tests/uiUniqueness.test.mjs",
+      "change": "M",
+      "sha256": "a2e4ccf6123e7ebe9a10b514a42d9bdf9f79cace84bb02f2fc2e7ca6c4e90cf9"
+    },
+    {
+      "path": "qa/rendered/rendered_qa.mjs",
+      "change": "M",
+      "sha256": "cf385c114ce14461b93cc86e5f0ed119d78766d780e4d1fc45b876f4ee56ffb6"
+    },
+    {
+      "path": "schemas/governance_audit_event.schema.json",
+      "change": "M",
+      "sha256": "4f91d60db3ea57e7bea2fffbd481659e21f4251b9f6f481f42ffe7bcfe34e992"
+    }
+  ],
+  "brand_asset": {
+    "path": "frontend/public/favicon.png",
+    "sha256": "d4bfa436774febb2e3e9dca2e98f9ce230a9a228cfccf8b972a0381a7665fad9",
+    "changed": false
+  }
+}

@@ -18,7 +18,7 @@ import { isDeviceOnline } from "../online.js";
 const MAX_STREAM_RETRIES = 10;
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 
-function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, announce }) {
+function ConversationMenu({ conversation, onRename, onDelete, announce }) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [title, setTitle] = useState(conversation?.title || "");
@@ -56,7 +56,6 @@ function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, annou
         <ul className="menu" role="menu">
           <li role="none"><button role="menuitem" type="button" onClick={() => { setOpen(false); setTitle(conversation?.title || ""); setRenameError(null); setDialog("rename"); }}>Rename</button></li>
           <li role="none"><button role="menuitem" type="button" onClick={copyTranscript}>Copy transcript</button></li>
-          <li role="none"><button role="menuitem" type="button" onClick={() => { setOpen(false); onOpenTasks(); }}>Background tasks</button></li>
           <li role="none"><button role="menuitem" type="button" className="danger-text" onClick={() => { setOpen(false); setDialog("delete"); }}>Delete…</button></li>
         </ul>
       )}
@@ -88,7 +87,7 @@ function ConversationMenu({ conversation, onRename, onDelete, onOpenTasks, annou
   );
 }
 
-export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenTasks, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory }) {
+export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenAgent, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory }) {
   const [conversation, setConversation] = useState(null);
   // The model for a chat that has not started yet; it becomes the conversation's model on the first message.
   const [draftModel, setDraftModel] = useState(() => modelOf(defaultOptions));
@@ -146,7 +145,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
             if (!entry || entry.events.some((row) => row.seq === event.seq)) return previous;
             return new Map(previous).set(runId, { run: entry.run, events: [...entry.events, event] });
           });
-          if (["approval_request", "question", "final", "interrupted", "error"].includes(event.type)) {
+          if (["approval_request", "question", "final", "interrupted", "error", "paused", "resumed"].includes(event.type)) {
             loadRun(runId).catch(() => {});
           }
         },
@@ -428,7 +427,6 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
               onConversationCreated(null);
               onConversationsChanged();
             }}
-            onOpenTasks={onOpenTasks}
             announce={announce}
           />
         )}
@@ -488,6 +486,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
             onChanged={() => loadRun(view.runId).then(refresh)}
             onOpenCitation={setCitation}
             onOpenMemory={onOpenMemory}
+            onOpenAgent={onOpenAgent}
             announce={announce}
             messageEdits={messageEdits}
             onEditMessage={saveMessageEdit}
