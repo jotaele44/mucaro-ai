@@ -1,6 +1,9 @@
-from pathlib import Path
+import json
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 from scripts import shadow_qa
 
@@ -160,3 +163,53 @@ def test_shadow_workflow_invokes_runner_as_module() -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert "Run bounded MUCARO Shadow QA" in completed.stdout
+
+
+STANDING = "_architecture/shadow/standing_vector_evidence_v1.json"
+
+
+def test_repository_standing_evidence_names_one_existing_test_per_required_vector() -> None:
+    root = Path(__file__).resolve().parents[2]
+    rows = json.loads((root / STANDING).read_text(encoding="utf-8"))["vectors"]
+    assert sorted(row["vector"] for row in rows) == sorted(shadow_qa.REQUIRED_ADVERSARIAL_VECTORS)
+    for row in rows:
+        assert row["rationale"]
+        assert f"def {row['test']}(" in (root / row["path"]).read_text(encoding="utf-8"), row
+
+
+@pytest.mark.parametrize(("returncode", "stdout", "passed"), [
+    (0, "...\n3 passed in 0.10s", True),
+    (0, "1 passed, 2 warnings in 0.10s", True),
+    (0, "s\n1 skipped in 0.10s", False),
+    (0, "1 passed, 1 skipped in 0.10s", False),
+    (0, "1 xfailed in 0.10s", False),
+    (0, "1 xpassed in 0.10s", False),
+    (0, "", False),
+    (1, "1 failed, 1 passed in 0.10s", False),
+    (5, "no tests ran in 0.01s", False),
+])
+def test_only_a_test_that_really_passed_proves_a_vector(returncode, stdout, passed) -> None:
+    assert shadow_qa.vector_tests_passed(returncode, stdout) is passed
+
+
+def test_standing_evidence_cannot_be_mixed_with_a_manifest_or_replay(monkeypatch) -> None:
+    for extra in (["--evidence-manifest", "m.json"], ["--historical-replay"]):
+        monkeypatch.setattr(sys, "argv", ["shadow_qa", "--standing-evidence", STANDING, *extra])
+        with pytest.raises(SystemExit) as stopped:
+            shadow_qa.main()
+        assert stopped.value.code == 2
+
+
+def test_push_runs_gather_the_same_evidence_as_manual_runs() -> None:
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github" / "workflows" / "shadow-qa.yml").read_text(encoding="utf-8")
+    steps = {block.splitlines()[0]: block for block in workflow.split("      - name: ")[1:]}
+    for name in (
+        "Install rendered QA harness and browser engines",
+        "Run exact-checkpoint rendered QA (Chromium)",
+        "Run exact-checkpoint rendered QA (WebKit)",
+    ):
+        assert "        if: inputs.historical_replay != true\n" in steps[name]
+        assert "github.event_name" not in steps[name]
+    assert f"--standing-evidence {STANDING}" in steps["Run bounded Shadow QA"]
+    assert "GITHUB_EVENT_NAME" not in steps["Run bounded Shadow QA"]
