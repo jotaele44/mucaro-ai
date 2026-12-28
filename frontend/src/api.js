@@ -317,15 +317,31 @@ export const api = {
       `/conversations/${conversationId}/messages/${encodeURIComponent(messageKey)}`,
       json("PATCH", { content, expected_revision: expectedRevision }),
     ),
-  runEvents: (runId, after = 0) => request(`/work-runs/${runId}/events?after=${after}`),
+  runEvents: (runId, after = 0, limit) => request(`/work-runs/${runId}/events?after=${after}${limit ? `&limit=${limit}` : ""}`),
   // Scheduled tasks: prompts Mucaro sends to their own chat on a cadence while it is running.
   schedules: () => request("/schedules"),
   createSchedule: (payload) => request("/schedules", json("POST", payload)),
   updateSchedule: (id, changes) => request(`/schedules/${encodeURIComponent(id)}`, json("PATCH", changes)),
   deleteSchedule: (id) => request(`/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }),
   runSchedule: (id) => request(`/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }),
-  workRuns: (beforeSeq) => request(`/work-runs?limit=20${beforeSeq ? `&before_seq=${beforeSeq}` : ""}`),
+  workRuns: (beforeSeq, states) =>
+    request(`/work-runs?limit=20${beforeSeq ? `&before_seq=${beforeSeq}` : ""}${states?.length ? `&state=${states.join(",")}` : ""}`),
   stopRun: (runId) => request(`/work-runs/${runId}/stop`, { method: "POST" }),
+  // Pause holds a run after the step in flight; resume continues it; retry sends a stopped run's request again as a
+  // new run, with every approval asked afresh.
+  pauseRun: (runId) => request(`/work-runs/${runId}/pause`, { method: "POST" }),
+  resumeRun: (runId) => request(`/work-runs/${runId}/resume`, { method: "POST" }),
+  retryRun: (runId) => request(`/work-runs/${runId}/retry`, { method: "POST" }),
+  // Mucarito Agent: read-only views. Decisions go through approveTool / denyTool / resolveInteraction as in chat.
+  agentOverview: () => request("/agent/overview"),
+  agentApprovals: () => request("/agent/approvals"),
+  toolAudit: () => request("/tools/audit"),
+  projects: () => request("/projects"),
+  createProject: (payload) => request("/projects", json("POST", payload)),
+  updateProject: (id, changes) => request(`/projects/${encodeURIComponent(id)}`, json("PATCH", changes)),
+  deleteProject: (id) => request(`/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  linkProject: (id, kind, itemId, linked) => request(`/projects/${encodeURIComponent(id)}/links`, json("POST", { kind, id: itemId, linked })),
+  projectRuns: (id) => request(`/projects/${encodeURIComponent(id)}/runs?limit=20`),
   editQueuedRun: (runId, prompt, expectedVersion) => request(`/work-runs/${runId}`, json("PATCH", { prompt, expected_version: expectedVersion })),
 
   approveTool: (callId, argumentsSha256) => request(`/tools/requests/${callId}/approve`, json("POST", { arguments_sha256: argumentsSha256 })),

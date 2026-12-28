@@ -10,7 +10,7 @@ from typing import Any
 from .config import parse_bool, settings
 
 # Bump when tables change; init_db only ever moves the recorded version forward.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class _ClosingConnection(sqlite3.Connection):
@@ -138,6 +138,10 @@ _SCHEMA_SQL = """
                 schedule_id TEXT PRIMARY KEY,
                 payload_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS projects (
+                project_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS schema_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -194,7 +198,7 @@ def ensure_db(sqlite_path: Path | None = None) -> None:
     _INITIALIZED_PATHS.add(str(path.resolve()))
 
 
-PAYLOAD_TABLES = frozenset({"sources", "chunks", "runs", "execution_gates", "conversations", "agent_checkpoints", "interactions", "schedules"})
+PAYLOAD_TABLES = frozenset({"sources", "chunks", "runs", "execution_gates", "conversations", "agent_checkpoints", "interactions", "schedules", "projects"})
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 
 
