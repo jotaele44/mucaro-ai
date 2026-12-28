@@ -1,6 +1,8 @@
 """Negative regressions for dependency versions with known release-blocking advisories."""
+import re
 from pathlib import Path
 
+from scripts import certify_release, certify_security_gates
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGING = ROOT / "packaging"
@@ -44,6 +46,12 @@ def test_one_click_lock_generator_preserves_bounded_security_exceptions() -> Non
     assert "PY_EXCLUDE_NEWER_PYPDF=2026-11-27T00:00:00Z" in pins
     assert "PY_SECURITY_SETUPTOOLS_VERSION=84.1.0" in pins
     assert "PY_EXCLUDE_NEWER_SETUPTOOLS=2026-10-20T00:00:00Z" in pins
+    assert "PY_SECURITY_FILELOCK_VERSION=4.3.0" in pins
+    assert "PY_EXCLUDE_NEWER_FILELOCK=2026-11-23T00:00:00Z" in pins
+    assert "PY_SECURITY_MSGPACK_VERSION=1.2.3" in pins
+    assert "PY_EXCLUDE_NEWER_MSGPACK=2026-09-30T00:00:00Z" in pins
+    assert '("filelock", "PY_SECURITY_FILELOCK_VERSION", "PY_EXCLUDE_NEWER_FILELOCK")' in generator
+    assert '("msgpack", "PY_SECURITY_MSGPACK_VERSION", "PY_EXCLUDE_NEWER_MSGPACK")' in generator
     assert '("certifi", "PY_SECURITY_CERTIFI_VERSION", "PY_EXCLUDE_NEWER_CERTIFI")' in generator
     assert '("pypdf", "PY_SECURITY_PYPDF_VERSION", "PY_EXCLUDE_NEWER_PYPDF")' in generator
     assert '("setuptools", "PY_SECURITY_SETUPTOOLS_VERSION", "PY_EXCLUDE_NEWER_SETUPTOOLS")' in generator
@@ -71,6 +79,26 @@ def test_pypdf_security_fix_is_pinned_and_hashed_in_all_governed_locks() -> None
         for digest in expected_hashes:
             assert f"--hash=sha256:{digest}" in joined
     assert pypdf_locks, "expected pypdf in governed packaging locks"
+
+
+def test_filelock_and_msgpack_security_fixes_are_pinned_and_hashed_in_every_one_click_lock() -> None:
+    locks = sorted((PACKAGING / "one_click").glob("*.lock"))
+    assert len(locks) == 4
+    for path in sorted(PACKAGING.rglob("*.lock")):
+        text = path.read_text(encoding="utf-8")
+        for package, fixed in (("filelock", "4.3.0"), ("msgpack", "1.2.3")):
+            stanza = re.search(rf"^{package}==(\S+)((?: \\\n    --hash=sha256:[0-9a-f]{{64}})*)", text, re.MULTILINE)
+            if stanza is None:
+                assert path not in locks, f"{package} missing from {path.name}"
+                continue
+            assert stanza.group(1) == fixed, f"{package} {stanza.group(1)} in {path.name}"
+            assert stanza.group(2), f"{package} is not hash-pinned in {path.name}"
+
+
+def test_every_pinned_requirements_file_under_packaging_is_audited() -> None:
+    pinned = {path for path in PACKAGING.rglob("*") if path.is_file() and (path.suffix == ".lock" or path.name.endswith("requirements.txt"))}
+    audited = {ROOT / lock for lock in certify_release.LOCK_AUDITS.values()} | {certify_security_gates.LOCK}
+    assert pinned == audited
 
 
 def test_setuptools_84_0_0_security_regression_is_absent_and_fixed_pin_is_hashed() -> None:

@@ -19,6 +19,18 @@ from backend.app.security_gates import judge_python_audit
 
 DISPOSITIONS = ROOT / "_architecture" / "release" / "security" / "static_security_dispositions_v1.json"
 
+# Gate name -> hash-pinned Python requirements it audits. The macOS build lock is audited by
+# scripts/certify_security_gates.py; a test fails if a lock under packaging/ is in neither place.
+LOCK_AUDITS = {
+    "python_runtime_lock_audit": "packaging/runtime/requirements-macos-x86_64.lock",
+    "python_runtime_arm64_lock_audit": "packaging/runtime/requirements-macos-arm64.lock",
+    "python_one_click_macos_arm64_lock_audit": "packaging/one_click/requirements-aarch64-apple-darwin.lock",
+    "python_one_click_macos_x86_64_lock_audit": "packaging/one_click/requirements-x86_64-apple-darwin.lock",
+    "python_one_click_linux_lock_audit": "packaging/one_click/requirements-x86_64-unknown-linux-gnu.lock",
+    "python_one_click_windows_lock_audit": "packaging/one_click/requirements-x86_64-pc-windows-msvc.lock",
+    "python_launcher_build_audit": "packaging/launchers/build-requirements.txt",
+}
+
 ENV_KEY_PATTERN = "ANTHROPIC" + "_API" + "_KEY"
 SECRET_PATTERN = re.compile(
     r"(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
@@ -155,6 +167,25 @@ def gate_python_audit(name: str, cmd: list[str]) -> Gate:
         return Gate(name, "FAIL", f"{reasons or 'audit failed without a finding'} | {primary.detail}")
     accepted = ", ".join(f"{row['package']} {row['version']} {row['id']}" for row in judged["accepted"])
     return Gate(name, "PASS", f"audited={judged['audited']} accepted_by_dated_exception={accepted}")
+
+
+def gate_lock_audit(name: str, lock: str) -> Gate:
+    """Audit exactly the versions a lock pins, whichever platform it is for (nothing is resolved or installed)."""
+    return gate_python_audit(
+        name,
+        [
+            sys.executable,
+            "-m",
+            "pip_audit",
+            "-r",
+            lock,
+            "--no-deps",
+            "--disable-pip",
+            "--strict",
+            "--progress-spinner",
+            "off",
+        ],
+    )
 
 
 def _node_candidates() -> list[str]:
@@ -340,36 +371,7 @@ def main() -> int:
                     "off",
                 ],
             ),
-            gate_python_audit(
-                "python_runtime_lock_audit",
-                [
-                    sys.executable,
-                    "-m",
-                    "pip_audit",
-                    "-r",
-                    "packaging/runtime/requirements-macos-x86_64.lock",
-                    "--no-deps",
-                    "--disable-pip",
-                    "--strict",
-                    "--progress-spinner",
-                    "off",
-                ],
-            ),
-            gate_python_audit(
-                "python_runtime_arm64_lock_audit",
-                [
-                    sys.executable,
-                    "-m",
-                    "pip_audit",
-                    "-r",
-                    "packaging/runtime/requirements-macos-arm64.lock",
-                    "--no-deps",
-                    "--disable-pip",
-                    "--strict",
-                    "--progress-spinner",
-                    "off",
-                ],
-            ),
+            *(gate_lock_audit(name, lock) for name, lock in LOCK_AUDITS.items()),
             gate_npm_audit(),
             gate_frontend_build(),
         ]
