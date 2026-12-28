@@ -205,11 +205,20 @@ def test_push_runs_gather_the_same_evidence_as_manual_runs() -> None:
     workflow = (root / ".github" / "workflows" / "shadow-qa.yml").read_text(encoding="utf-8")
     steps = {block.splitlines()[0]: block for block in workflow.split("      - name: ")[1:]}
     for name in (
+        "Build frontend for rendered QA",
         "Install rendered QA harness and browser engines",
         "Run exact-checkpoint rendered QA (Chromium)",
         "Run exact-checkpoint rendered QA (WebKit)",
     ):
         assert "        if: inputs.historical_replay != true\n" in steps[name]
         assert "github.event_name" not in steps[name]
+    # rendered_qa.mjs serves frontend/dist and stops with exit code 2 when it was not built.
+    order = list(steps)
+    assert "run: npm run build" in steps["Build frontend for rendered QA"]
+    assert (
+        order.index("Install frontend dependencies")
+        < order.index("Build frontend for rendered QA")
+        < order.index("Run exact-checkpoint rendered QA (Chromium)")
+    )
     assert f"--standing-evidence {STANDING}" in steps["Run bounded Shadow QA"]
     assert "GITHUB_EVENT_NAME" not in steps["Run bounded Shadow QA"]
