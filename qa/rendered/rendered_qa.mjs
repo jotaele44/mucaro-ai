@@ -2703,8 +2703,8 @@ async function shareScenario(browser, base) {
   });
 }
 
-// Selector-specific rendered controls: selection is inert, submit is single-shot,
-// draft is preserved, failures retain the chooser, and all actions remain ask-first.
+// One-tap next steps without a model vector (the mock writes none): reading is inert, a tap is single-shot,
+// the draft is preserved, failures keep the choices, and all actions remain ask-first.
 async function nextVectorScenario(browser, base, viewport, contextOptions) {
   const context = await browser.newContext({ ...contextOptions, baseURL: base });
   const page = await context.newPage();
@@ -2713,23 +2713,23 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
     await page.getByLabel("Message Mucaro").waitFor();
     await send(page, "How does source lineage work?");
     await waitRunState(page, "COMPLETED");
-    const chooser = page.getByRole("form", { name: "Suggested next steps" });
+    const chooser = page.getByRole("region", { name: "Suggested next steps" });
     await chooser.waitFor({ timeout: 15000 });
     const before = await page.locator("article.run").count();
-    await chooser.getByRole("radio", { name: "Investigate unresolved gaps" }).check();
-    check("next-vector radio does not submit", viewport, await page.locator("article.run").count() === before);
+    check("next-vector falls back to Continue when no vector was written", viewport, await chooser.getByRole("button", { name: /^Continue/ }).count() === 1);
     const draft = "Unsent draft must survive the selected vector";
     await page.getByLabel("Message Mucaro").fill(draft);
-    await chooser.getByRole("button", { name: "Preview exact prompt" }).click();
-    const preview = await chooser.locator(".next-vector-prompt").innerText();
+    await chooser.getByText("More options").click();
+    await chooser.getByText("Exact prompt: Investigate unresolved gaps").click();
+    const preview = await chooser.locator(".next-vector-exact[open] .next-vector-prompt").innerText();
+    check("next-vector reading a prompt does not submit", viewport, await page.locator("article.run").count() === before);
     check("next-vector exact prompt preview", viewport, preview.includes("Investigate unresolved gaps") && preview.includes("How does source lineage work?"));
     check("next-vector preview preserves draft", viewport, await page.getByLabel("Message Mucaro").inputValue() === draft);
     await page.reload();
     await chooser.waitFor({ timeout: 15000 });
     check("next-vector composer draft survives page reload", viewport, await page.getByLabel("Message Mucaro").inputValue() === draft);
-    await chooser.getByRole("radio", { name: "Investigate unresolved gaps" }).check();
     // Same JavaScript task, two clicks: second must be ignored by synchronous in-flight guard.
-    await chooser.getByRole("button", { name: "Start selected vector" }).evaluate((button) => {
+    await chooser.getByRole("button", { name: "Investigate unresolved gaps" }).evaluate((button) => {
       button.click();
       button.click();
     });
@@ -2738,6 +2738,9 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
     const runs = page.locator("article.run");
     check("rapid double click submits exactly one vector", viewport, await runs.count() === before + 1);
     const last = runs.last();
+    const line = await last.locator(".user-bubble").innerText();
+    check("sent next step shows as one short line", viewport, line.includes("Investigate unresolved gaps") && !line.includes("How does source lineage work?"));
+    await last.locator(".vector-line > summary").click();
     const prompt = await last.locator(".user-bubble").innerText();
     check("selected vector maps to correct prompt", viewport, prompt.includes("Investigate unresolved gaps") && prompt.includes("How does source lineage work?"));
     check("selected vector runs in ask-first mode", viewport, (await last.locator(".mode-tag").count()) === 0);
@@ -2748,23 +2751,23 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
     check("vector visible in canonical run feed", viewport, apiRuns === before + 1);
     check("vector preserves unsent composer draft", viewport, await page.getByLabel("Message Mucaro").inputValue() === draft);
     await waitRunState(page, "COMPLETED");
-    const nextChooser = page.getByRole("form", { name: "Suggested next steps" });
+    const nextChooser = page.getByRole("region", { name: "Suggested next steps" });
     await nextChooser.waitFor();
     await page.route("**/conversations/*/messages", (route) => route.fulfill({
       status: 503, contentType: "application/json",
       body: JSON.stringify({ detail: { status: "ERROR_TEST_INJECTED", detail: "simulated submission failure" } }),
     }));
-    await nextChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await nextChooser.getByRole("button", { name: /^Continue/ }).click();
     await nextChooser.getByRole("alert").waitFor();
     check("failed submission leaves chooser and draft for retry", viewport,
       (await nextChooser.count()) === 1 && (await page.getByLabel("Message Mucaro").inputValue()) === draft);
     await page.unroute("**/conversations/*/messages");
     const prior = await page.locator("article.run").count();
-    await nextChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await nextChooser.getByRole("button", { name: /^Continue/ }).click();
     await page.waitForFunction((n) => document.querySelectorAll("article.run").length >= n, prior + 1, { timeout: 20000 });
     check("explicit retry submits after temporary failure", viewport, (await page.locator("article.run").count()) === prior + 1);
     await waitRunState(page, "COMPLETED");
-    const ambiguousChooser = page.getByRole("form", { name: "Suggested next steps" });
+    const ambiguousChooser = page.getByRole("region", { name: "Suggested next steps" });
     await ambiguousChooser.waitFor();
     const beforeAmbiguous = await page.locator("article.run").count();
     // Query the canonical durable ledger: rendered cards alone can hide a
@@ -2792,7 +2795,7 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
         body: JSON.stringify({ detail: { status: "ERROR_LOST_ACK", detail: "response lost after server accepted request" } }),
       });
     });
-    await ambiguousChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await ambiguousChooser.getByRole("button", { name: /^Continue/ }).click();
     await ambiguousChooser.getByRole("alert").waitFor();
     await page.unroute("**/conversations/*/messages");
     const acceptedLedger = await durableRunIds();
@@ -2801,7 +2804,7 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
       retryKey = route.request().postDataJSON()?.idempotency_key;
       await route.continue();
     });
-    await ambiguousChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await ambiguousChooser.getByRole("button", { name: /^Continue/ }).click();
     await page.waitForFunction((count) => document.querySelectorAll("article.run").length >= count, beforeAmbiguous + 1, { timeout: 20000 });
     const finalLedger = await durableRunIds();
     check("lost-acknowledgement retry keeps identical idempotency key", viewport,

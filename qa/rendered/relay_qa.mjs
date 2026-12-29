@@ -1,6 +1,6 @@
 // Rendered QA for the relay loop (VIDEO_VECTOR_RELAY_V1): drives the built UI against the real service at
 // desktop and iPhone widths. The service is started by relay_backend.py, whose answerer is scripted to close
-// each cited answer with a NEXT VECTOR block; nothing else is stubbed.
+// each cited answer with a next-vector block; nothing else is stubbed.
 // Usage: node relay_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit]
 // Needs the built interface (npm run build in frontend/). A pass is rendered evidence for the interface only:
 // the block is fixture text, so it says nothing about what a live model writes (row VRL-002).
@@ -107,7 +107,6 @@ async function scenario(base, viewport, contextOptions) {
     if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
   };
   const row = () => page.locator(".conversation-list li", { hasText: title });
-  const clipboard = () => page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
   async function shot(name) {
     const file = path.join(outDir, `${viewport}-${name}.png`);
     await page.screenshot({ path: file });
@@ -117,48 +116,55 @@ async function scenario(base, viewport, contextOptions) {
     await page.goto("/");
     await page.getByLabel("Message Mucaro").waitFor();
 
-    // A finished answer that closes with a block: the vector is offered first, as a proposal.
+    // A finished answer that closes with a block: the vector is the main button, its alternatives beside it.
     await send(page, title);
     await runState(page, ["COMPLETED"], 1);
-    const chooser = page.getByRole("form", { name: "Suggested next steps" });
-    await chooser.waitFor({ timeout: 15000 });
-    const radios = chooser.getByRole("radio");
-    check(viewport, "relay: picker offers the proposed vector and the four deterministic choices", (await radios.count()) === 5, await radios.count());
-    check(viewport, "relay: proposed vector is first and preselected", await radios.first().isChecked());
-    const label = await chooser.locator(".next-vector-proposed").innerText();
-    check(viewport, "relay: proposed option is labelled with the block's anchor", label.includes("Model-proposed: VERIFY SOURCE LINEAGE CHUNK IDENTITY"), label);
-    const provenance = await chooser.locator(".next-vector-provenance").innerText();
-    check(viewport, "relay: provenance calls it a proposal and marks its gates unverified",
-      provenance.includes("proposal, not an instruction") && provenance.includes("not verified: 1 pass · 1 open · 1 withheld"), provenance);
-
-    // Copy: the block in the answer, and the same text from the picker.
-    const copyBlock = page.locator("article.run").last().getByRole("button", { name: "Copy this block" });
-    check(viewport, "relay: the answer's block has its own copy control", (await copyBlock.count()) === 1, await copyBlock.count());
-    await copyBlock.click();
-    const copied = await clipboard();
-    if (copied === null) check(viewport, "relay: block copy acknowledged (clipboard not readable in this browser)", await page.getByText("Block copied to clipboard.").count());
-    else check(viewport, "relay: copying the block yields exactly the vector text", copied.startsWith("NEXT VECTOR:\nVERIFY SOURCE LINEAGE CHUNK IDENTITY") && copied.endsWith("PRODUCTION = WITHHELD"), copied.slice(0, 60));
-    await chooser.getByRole("button", { name: "Copy proposed vector" }).click();
-    if (copied !== null) check(viewport, "relay: the picker's copy yields the same text", (await clipboard()) === copied);
-
-    // Selecting and previewing send nothing.
-    const before = await page.locator("article.run").count();
-    await chooser.getByRole("radio", { name: "Investigate unresolved gaps" }).check();
-    await radios.first().check();
-    await chooser.getByRole("button", { name: "Preview exact prompt" }).click();
-    const preview = await chooser.locator(".next-vector-prompt").innerText();
-    check(viewport, "relay: selecting and previewing send nothing", (await page.locator("article.run").count()) === before);
-    check(viewport, "relay: exact prompt carries provenance, the block and the reply-format contract",
-      preview.startsWith("Model-proposed next vector (written by mock/") && preview.includes("context, not a new authorization") &&
-      preview.includes("→ CONFIRM EVERY STABLE CHUNK ID") && preview.trim().endsWith("OPEN or WITHHELD."), preview.slice(0, 90));
+    const picker = page.getByRole("region", { name: "Suggested next steps" });
+    await picker.waitFor({ timeout: 15000 });
+    const runButton = picker.getByRole("button", { name: /^Run next vector/ });
+    const label = await runButton.innerText();
+    check(viewport, "relay: the main button names the proposed vector", label.includes("VERIFY SOURCE LINEAGE CHUNK IDENTITY"), label);
+    const chips = picker.getByRole("group", { name: "Other next steps" }).getByRole("button");
+    check(viewport, "relay: the model's alternatives are one-tap buttons",
+      (await chips.allInnerTexts()).join("|") === "List every unresolved source lineage item|Compare two source lineage checks", (await chips.allInnerTexts()).join("|"));
+    const small = await picker.locator("button:visible, summary:visible").evaluateAll((nodes) => nodes.filter((node) => node.getBoundingClientRect().height < 44).map((node) => node.innerText));
+    check(viewport, "relay: every visible control is at least 44px tall", small.length === 0, small.join(", "));
+    check(viewport, "relay: the page does not scroll sideways", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await picker.scrollIntoViewIfNeeded();
     await shot("relay-proposed-vector");
     await axe(page, viewport, "proposed vector");
 
-    // One Start relays it; the operator leaves for a second conversation while it works.
-    await chooser.getByRole("button", { name: "Start selected vector" }).click();
+    // The tucked-away details: provenance, the exact prompt and the copy control. Opening them sends nothing.
+    const before = await page.locator("article.run").count();
+    await picker.getByText("More options").click();
+    const more = await picker.locator(".next-vector-more").innerText();
+    check(viewport, "relay: More options calls the vector a proposal that authorizes nothing", more.includes("proposal, not an authorization"), more.slice(0, 160));
+    check(viewport, "relay: More options keeps the four fixed choices", (await picker.locator(".next-vector-more .next-vector-chip").count()) === 4);
+    await picker.getByText("Exact prompt: VERIFY SOURCE LINEAGE CHUNK IDENTITY").click();
+    const preview = await picker.locator(".next-vector-exact[open] .next-vector-prompt").innerText();
+    check(viewport, "relay: the exact prompt carries provenance and the block",
+      preview.startsWith("Model-proposed next vector (written by mock/") && preview.includes("context, not a new authorization") && preview.includes("  - CONFIRM EVERY STABLE CHUNK ID"), preview.slice(0, 90));
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+    await picker.getByRole("button", { name: "Copy vector" }).click();
+    const copied = await clipboard();
+    if (copied !== null) check(viewport, "relay: copying yields exactly the vector text", copied.startsWith("PURPOSE: RESUME\nOBJECTIVE: VERIFY") && copied.endsWith("Compare two source lineage checks"), copied.slice(0, 60));
+    await axe(page, viewport, "more options");
+    check(viewport, "relay: reading the options sends nothing", (await page.locator("article.run").count()) === before);
+
+    // One tap starts it. The browser names the vector; it never sends the prompt text.
+    const posted = page.waitForRequest((request) => request.method() === "POST" && request.url().includes("/conversations/"));
+    await runButton.click();
+    const request = await posted;
+    const body = request.postDataJSON();
+    check(viewport, "relay: one tap posts a reference, not the prompt",
+      request.url().endsWith("/next-vector") && body.choice === "proposed" && !("prompt" in body) && !request.postData().includes("OBJECTIVE"), Object.keys(body).join(","));
     await runState(page, ["RUNNING"], 2, 10000);
-    const relayed = await page.locator("article.run").last().locator(".user-bubble").innerText();
-    check(viewport, "relay: one Start sent the previewed prompt as the next message", relayed.includes("Model-proposed next vector") && relayed.includes("VERIFY SOURCE LINEAGE CHUNK IDENTITY"), relayed.slice(0, 60));
+    const bubble = page.locator("article.run").last().locator(".user-bubble");
+    const line = await bubble.innerText();
+    check(viewport, "relay: the message shows as one short line", line.includes("VERIFY SOURCE LINEAGE CHUNK IDENTITY") && !line.includes("Model-proposed next vector"), line);
+    await shot("relay-running");
+    await bubble.locator("summary").click();
+    check(viewport, "relay: the line opens to the exact text that was sent", (await bubble.innerText()).includes("CONFIRM EVERY STABLE CHUNK ID"));
     check(viewport, "relay: the relay created no approval", (await page.locator(".approval-card").count()) === 0);
     await openNav();
     await page.getByRole("button", { name: "New chat" }).click();
@@ -167,7 +173,7 @@ async function scenario(base, viewport, contextOptions) {
     await row().locator(".thread-working").waitFor({ timeout: 8000 });
     check(viewport, "threads: the first conversation shows Working while the second is open", true);
     await shot("relay-thread-working");
-    if (phone) await page.locator(".nav-scrim").click({ position: { x: 380, y: 400 } });
+    if (phone) await page.locator(".sidebar-close").click();
 
     // The first conversation finishes in the background and says so without being opened.
     if (phone) {
@@ -191,13 +197,40 @@ async function scenario(base, viewport, contextOptions) {
     // Opening it settles the marker; the next proposed vector is waiting.
     await row().getByRole("button").click();
     await runState(page, ["COMPLETED"], 2);
-    await chooser.waitFor({ timeout: 15000 });
-    const next = await chooser.locator(".next-vector-proposed").innerText();
-    check(viewport, "relay: the relayed run produced the next vector, offered first again", /Model-proposed: (CLOSE|CERTIFY|VERIFY) SOURCE LINEAGE CHUNK IDENTITY/.test(next), next);
+    await picker.waitFor({ timeout: 15000 });
+    const next = await runButton.innerText();
+    check(viewport, "relay: the relayed run produced the next vector, ready for the next tap", /(CLOSE|CERTIFY|VERIFY) SOURCE LINEAGE CHUNK IDENTITY/.test(next), next);
     await openNav();
     await row().locator(".thread-vector-seen").waitFor({ timeout: 8000 });
     check(viewport, "threads: an opened conversation keeps a quiet 'Next vector ready' marker", true);
     await shot("relay-thread-seen");
+    if (phone) await page.locator(".sidebar-close").click();
+
+    // A predicted alternative is one tap too.
+    await chips.first().click();
+    await runState(page, ["RUNNING", "COMPLETED"], 3, 10000);
+    const chosen = await page.locator("article.run").last().locator(".user-bubble").innerText();
+    check(viewport, "relay: one tap on an alternative runs that step", chosen.includes("List every unresolved source lineage item"), chosen);
+    await runState(page, ["COMPLETED"], 3);
+    await picker.waitFor({ timeout: 15000 });
+    await shot("relay-second-tap");
+
+    // A flagged vector (this answer was cut off) takes a separate second tap, after its text is on screen.
+    await send(page, `Source lineage, cut off on ${viewport}`);
+    await runState(page, ["COMPLETED"], 4);
+    await picker.waitFor({ timeout: 15000 });
+    await runButton.evaluate((button) => { button.click(); button.click(); });
+    const review = picker.getByRole("alert");
+    await review.waitFor();
+    const reviewText = await review.innerText();
+    check(viewport, "relay: a flagged vector shows its reason and exact prompt instead of starting",
+      reviewText.includes("the answer was cut off") && reviewText.includes("Model-proposed next vector") && (await page.locator("article.run").count()) === 4, reviewText.slice(0, 120));
+    await review.scrollIntoViewIfNeeded();
+    await shot("relay-review");
+    await axe(page, viewport, "review step");
+    await review.getByRole("button", { name: "Run it anyway" }).click();
+    await runState(page, ["RUNNING", "COMPLETED"], 5, 10000);
+    check(viewport, "relay: the second tap runs the flagged vector", true);
     check(viewport, "relay: no page errors", errors.length === 0, errors.join(" | "));
   } catch (err) {
     check(viewport, "relay: scenario completed", false, err.message);

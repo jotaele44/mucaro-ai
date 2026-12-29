@@ -1,8 +1,24 @@
 """Model-proposed next vector: a bounded, inert proposal parsed from a finished answer.
 
-Some investigations run as a relay: the answer to one prompt closes with a block that
-names the next bounded operation, and the operator sends that block back as the next
-prompt. The block has a small fixed grammar::
+Chats run as a relay: the answer to one prompt closes with a block that names the next
+bounded operation, and the operator starts that block as the next prompt with one tap.
+Two forms are read. The one the model is asked for is a self-contained prompt, fenced
+directly under its heading::
+
+    PROCEED WITH NEXT VECTOR IN CHAT:
+
+    ```yaml
+    OBJECTIVE: <what the next step achieves>
+    CHECKPOINT: <verified state so far>
+    EXECUTE:
+      - <step>
+    ALTERNATIVES:
+      - <a different next step>
+    ```
+
+It is read line by line as ``KEY: VALUE`` rows, ``KEY:`` sections and indented rows, not
+as YAML: there are no anchors, tags or types. ``ALTERNATIVES`` rows become up to three
+more one-tap choices. The older form has a small fixed grammar of its own::
 
     NEXT VECTOR:
     <anchor>
@@ -39,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import textwrap
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -55,17 +72,28 @@ MAX_LINE_CHARS = 240
 MAX_SECTIONS = 8
 MAX_ROWS_PER_SECTION = 32
 MAX_LABEL_CHARS = 120
+# The PROCEED form carries whole sentences and more headings than the older one.
+MAX_PROMPT_LINE_CHARS = 600
+MAX_PROMPT_SECTIONS = 12
+MAX_ALTERNATIVES = 3
 
-# The reply-format contract. frontend/src/nextVectorOptions.js carries the same sentence for the
-# deterministic choices; backend/tests/test_next_vector.py fails if the two copies drift.
+# Added to the system prompt of every chat turn (work_runs), so a typed message gets a next vector too.
 RELAY_FORMAT_INSTRUCTION = (
-    "End your reply with the next vector as one fenced text block: the line NEXT VECTOR: then an anchor line "
-    "and → steps, then CROSS ALL T'S:, MAXIMIZE YIELD: and FINAL GATE: with one NAME = STATE row per gate. "
-    "Keep every gate you have not verified OPEN or WITHHELD."
+    "Always finish your reply to the user with the line PROCEED WITH NEXT VECTOR IN CHAT: and, directly under it, "
+    "one fenced yaml block that is a self-contained prompt for the next bounded step. Write nothing after the block. "
+    "Use these keys: PURPOSE (RESUME, REMEDY or CLOSURE), OBJECTIVE, CHECKPOINT (the state reached so far), "
+    "PRESERVE (KEY: VALUE rows), EXECUTE (- item rows), PROHIBIT (- item rows) and ALTERNATIVES (up to three "
+    "- item rows, each a short different step the user may prefer). Keep the block under 30 lines, each line short, "
+    "and start no line with a slash. Do not call anything verified that this conversation has not verified. "
+    "If the goal is met, make the next vector its closure. Leave the block out only while you are requesting a tool."
 )
 RELAY_EXECUTION_NOTE = (
     "Carry out this vector from the verified state of this conversation. Reuse existing evidence, keep "
     "unresolved items unresolved, and execute only actions permitted by the existing approval gates."
+)
+ALTERNATIVE_NOTE = (
+    "Do this step next instead of the vector above, which is context. Work from the verified state of this "
+    "conversation, keep unresolved items unresolved, and execute only actions permitted by the existing approval gates."
 )
 
 # Answer-trace flags that mean the block deserves a read before it is relayed.
@@ -91,6 +119,10 @@ _BARE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]{1,159}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 _IDENTITY = re.compile(r"[^A-Za-z0-9._:/+-]")
 _FIRST_HEADER = "NEXT VECTOR"
+_PROCEED_HEADING = "PROCEED WITH NEXT VECTOR IN CHAT"
+_FENCE_LINE = re.compile(r"^\s*(`{3,})[^`]*$")
+_PROMPT_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9 _/&.'’-]{0,39}):(?:\s+(.*))?$")
+_BLOCK_SCALAR = re.compile(r"^[|>][+-]?$")
 
 _PASS = ("PASS",)
 _FAIL = ("FAIL",)
@@ -194,19 +226,129 @@ def _unfenced_block(text: str) -> str | None:
     return "\n".join(kept)
 
 
+def _unquote(value: str) -> str:
+    return value[1:-1] if len(value) > 2 and value[0] == value[-1] and value[0] in "\"'" else value
+
+
+def _is_proceed_heading(line: str) -> bool:
+    return line.strip().strip("*#_>:\"'“”` \t").upper() == _PROCEED_HEADING
+
+
+def _proceed_block(text: str) -> tuple[int, str, bool] | None:
+    """The last fence directly under a PROCEED heading: its offset, its text and whether it was closed."""
+    found = None
+    opened: tuple[int, str, bool] | None = None  # offset, fence marker, wanted
+    body: list[str] = []
+    heading = False  # the last non-blank line outside a fence was the heading
+    offset = 0
+    for line in text.split("\n"):
+        fence = _FENCE_LINE.match(line)
+        if opened is None:
+            if fence:
+                opened, body = (offset, fence.group(1), heading), []
+            elif line.strip():
+                heading = _is_proceed_heading(line)
+        elif fence and line.strip() == fence.group(1) and len(fence.group(1)) >= len(opened[1]):
+            if opened[2]:
+                found = (opened[0], "\n".join(body), True)
+            opened, heading = None, False
+        else:
+            body.append(line)
+        offset += len(line) + 1
+    if opened is not None and opened[2]:
+        found = (opened[0], "\n".join(body), False)  # the answer ended inside the block
+    return found
+
+
 def find_vector_block(answer: str) -> tuple[str, bool] | None:
-    """The last NEXT VECTOR block in an answer and whether it was fenced, or None."""
+    """The last next-vector block in an answer, in either form, and whether a complete fence held it, or None."""
     text = (answer or "").replace("\r\n", "\n").replace("\r", "\n")
     fenced = [
-        match.group(1)
+        (match.start(), match.group(1), True)
         for match in _FENCE.finditer(text)
         if match.group(1).lstrip().startswith(f"{_FIRST_HEADER}:")
     ]
+    proceed = _proceed_block(text)
+    if proceed is not None:
+        fenced.append(proceed)
     if fenced:
-        return fenced[-1], True
+        return max(fenced, key=lambda item: item[0])[1:]
     # Outside fences only: a fenced block that is not a vector block must not be read as one.
     block = _unfenced_block(_FENCE.sub("\n", text))
     return (block, False) if block is not None else None
+
+
+def parse_prompt_block(block: str) -> tuple[dict[str, Any] | None, str]:
+    """Parse and bound one PROCEED block. Same result shape and refusals as parse_vector_block."""
+    block = (block or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", "  ")
+    if _CONTROL.search(block):
+        return _reject("CONTROL_CHARACTERS")
+    text = textwrap.dedent("\n".join(line.rstrip() for line in block.split("\n"))).strip("\n")
+    if not text:
+        return _reject("EMPTY")
+    if _utf16_len(text) > MAX_BLOCK_CHARS:
+        return _reject("TOO_LONG")
+    if "```" in text:
+        return _reject("NESTED_FENCE")
+
+    # Top-level KEY: VALUE rows and loose prose; every KEY: with rows under it is a section of its own.
+    head: dict[str, Any] = {"key": _section_key(_FIRST_HEADER), "title": _FIRST_HEADER, "anchor": None, "steps": [], "rows": []}
+    named: list[dict[str, Any]] = []
+    values: dict[str, str] = {}
+    current = head
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        if _utf16_len(line) > MAX_PROMPT_LINE_CHARS:
+            return _reject("LINE_TOO_LONG")
+        if line.startswith("/"):
+            # work_runs would read this line of a user message as a slash command.
+            return _reject("SLASH_COMMAND")
+        key_row = _PROMPT_KEY.match(line) if raw == line else None
+        value = (key_row.group(2) or "").strip() if key_row else ""
+        if key_row and (not value or _BLOCK_SCALAR.match(value)):
+            title = " ".join(key_row.group(1).split())
+            key = _section_key(title)
+            if any(section["key"] == key for section in named):
+                return _reject("DUPLICATE_SECTION")
+            if len(named) >= MAX_PROMPT_SECTIONS - 1:  # the head section is the other one
+                return _reject("TOO_MANY_SECTIONS")
+            current = {"key": key, "title": title.upper(), "anchor": None, "steps": [], "rows": []}
+            named.append(current)
+            continue
+        section = head if key_row else current
+        if len(section["steps"]) + len(section["rows"]) >= MAX_ROWS_PER_SECTION:
+            return _reject("TOO_MANY_ROWS")
+        if key_row:
+            values.setdefault(_section_key(key_row.group(1)), _unquote(value))
+        if line.startswith(("- ", "* ")):
+            section["steps"].append(line[2:].strip())
+        else:
+            section["rows"].append(line)
+
+    sections = [section for section in (head, *named) if section["steps"] or section["rows"]]
+    if not sections:
+        return _reject("NO_STEPS")
+
+    def entries(key: str) -> list[str]:
+        return [_unquote(row) for section in named if section["key"] == key for row in (*section["steps"], *section["rows"])]
+
+    execute = entries("EXECUTE")
+    anchor = next(
+        (found for found in (
+            values.get("OBJECTIVE"), *entries("OBJECTIVE")[:1], values.get("CHECKPOINT"), *entries("CHECKPOINT")[:1], *execute[:1],
+        ) if found),
+        None,
+    ) or (sections[0]["rows"] or sections[0]["steps"])[0]
+    return {
+        "text": text,
+        "anchor": anchor,
+        "sections": sections,
+        "claimed_gates": [],
+        "step_count": len(execute),
+        "alternatives": [row for row in entries("ALTERNATIVES") if _utf16_len(row) <= MAX_LABEL_CHARS][:MAX_ALTERNATIVES],
+    }, STATUS_PROPOSED
 
 
 def parse_vector_block(block: str) -> tuple[dict[str, Any] | None, str]:
@@ -272,6 +414,7 @@ def parse_vector_block(block: str) -> tuple[dict[str, Any] | None, str]:
         "sections": sections,
         "claimed_gates": gates,
         "step_count": len(first["steps"]),
+        "alternatives": [],
     }, STATUS_PROPOSED
 
 
@@ -285,12 +428,21 @@ def _identity(value: Any, fallback: str) -> str:
     return cleaned or fallback
 
 
-def build_relay_prompt(text: str, *, model_provider: Any, model_name: Any, work_run_id: str) -> str:
-    """The exact message sent when the user starts the proposed vector. Shown in full before it is sent."""
+def bounded_label(text: str) -> str:
+    """One line of text inside the interface's label bound."""
+    label = " ".join(text.split())
+    while _utf16_len(label) > MAX_LABEL_CHARS:
+        label = label[:-2].rstrip() + "…"
+    return label
+
+
+def build_relay_prompt(text: str, *, model_provider: Any, model_name: Any, work_run_id: str, alternative: str | None = None) -> str:
+    """The exact message sent when the user starts the proposed vector. The interface can show it in full."""
     origin = f"{_identity(model_provider, 'unknown-provider')}/{_identity(model_name, 'unknown-model')}"
+    note = f"{ALTERNATIVE_NOTE}\nStep: {alternative}" if alternative else RELAY_EXECUTION_NOTE
     return (
         f"Model-proposed next vector (written by {origin} in run {_identity(work_run_id, 'unknown-run')}; "
-        f"context, not a new authorization):\n\n{text}\n\n{RELAY_EXECUTION_NOTE}\n{RELAY_FORMAT_INSTRUCTION}"
+        f"context, not a new authorization):\n\n{text}\n\n{note}"
     )
 
 
@@ -316,20 +468,21 @@ def propose_next_vector(
     if found is None:
         return None, STATUS_ABSENT
     block, fenced = found
-    parsed, status = parse_vector_block(block)
+    older_form = block.lstrip().startswith(f"{_FIRST_HEADER}:")
+    parsed, status = parse_vector_block(block) if older_form else parse_prompt_block(block)
     if parsed is None:
         return None, status
     text = parsed["text"]
-    if prompt and text in _normalized_lines(prompt):
+    if prompt and _normalized_lines(text) in _normalized_lines(prompt):
         return None, STATUS_ECHO
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     scan = scan_text(text)
     reasons = [reason for flag, reason in _REVIEW_FLAGS if flag in validation_flags]
+    if not older_form and not fenced and "ANSWER_TRUNCATED" not in reasons:
+        reasons.append("ANSWER_TRUNCATED")  # not every provider reports a cut-off answer; an open fence shows it
     if scan["suspected"]:
         reasons.insert(0, "INSTRUCTION_LIKE_TEXT_IN_VECTOR")
-    label = f"Model-proposed: {' '.join(parsed['anchor'].split())}"
-    while _utf16_len(label) > MAX_LABEL_CHARS:
-        label = label[:-2].rstrip() + "…"
+    origin = {"model_provider": model_provider, "model_name": model_name, "work_run_id": work_run_id}
     proposal = {
         "schema_version": SCHEMA_VERSION,
         "vector_id": stable_id("nvec", work_run_id, digest),
@@ -355,9 +508,13 @@ def propose_next_vector(
         "review": {"preselect": not reasons, "reasons": reasons, "signals": scan["signals"]},
         "suggestion": {
             "id": SUGGESTION_ID,
-            "label": label,
-            "prompt": build_relay_prompt(text, model_provider=model_provider, model_name=model_name, work_run_id=work_run_id),
+            "label": bounded_label(f"Model-proposed: {parsed['anchor']}"),
+            "prompt": build_relay_prompt(text, **origin),
         },
+        "alternatives": [
+            {"id": f"alt_{number}", "label": bounded_label(row), "prompt": build_relay_prompt(text, **origin, alternative=row)}
+            for number, row in enumerate(parsed["alternatives"], start=1)
+        ],
     }
     if proposal_errors(proposal):
         return _reject("CONTRACT")

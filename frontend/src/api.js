@@ -312,6 +312,8 @@ export const api = {
     request(`/execution-entry/decisions/${encodeURIComponent(decisionId)}/resume`, json("POST", payload)),
 
   sendMessage: (conversationId, payload) => request(`/conversations/${conversationId}/messages`, json("POST", payload)),
+  // Start a proposed next vector by reference: the service sends the prompt it stored, so no text goes over the wire.
+  startNextVector: (conversationId, payload) => request(`/conversations/${conversationId}/next-vector`, json("POST", payload)),
   editConversationMessage: (conversationId, messageKey, content, expectedRevision) =>
     request(
       `/conversations/${conversationId}/messages/${encodeURIComponent(messageKey)}`,

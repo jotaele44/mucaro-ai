@@ -397,6 +397,7 @@ def build_messages(
     budget_exhausted: bool = False,
     repo: dict[str, Any] | None = None,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> list[dict[str, Any]]:
     sources = "\n\n".join(
         f"<source chunk_id=\"{chunk['chunk_id']}\" source_id=\"{chunk['source_id']}\">\n{neutralize_fence(str(chunk.get('text', '')))}\n</source>"
@@ -407,7 +408,7 @@ def build_messages(
         f"Memory:\n{chr(10).join(_format_memory_context(memory_context)) or 'none'}\n\n"
         f"Sources:\n{sources or 'none matched this message'}\n\nMessage: {question}"
     )
-    system = AGENT_SYSTEM_PROMPT + (CODING_PROMPT if repo else "")
+    system = AGENT_SYSTEM_PROMPT + (CODING_PROMPT if repo else "") + (f"\n\n{closing_instruction}" if closing_instruction else "")
     first: dict[str, Any] = {"role": "user", "content": user}
     if attachments and (attachments.get("blocks") or attachments.get("earlier")):
         first["attachments"] = attachments  # rendered per provider by model_router

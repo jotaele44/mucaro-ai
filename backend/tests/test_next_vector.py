@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from backend.app import next_vector
@@ -16,8 +14,6 @@ from backend.app.next_vector import (
     proposal_errors,
     propose_next_vector,
 )
-
-ROOT = Path(__file__).resolve().parents[2]
 
 # The shape of the blocks in the frozen recording (VIDEO_VECTOR_RELAY_V1): anchors with spaces, arrows inside a
 # step, a version range, NAME = STATE gate rows, a slash in a gate name. The content itself is synthetic.
@@ -117,7 +113,7 @@ def test_a_claimed_state_is_never_read_as_stronger_than_written(state, expected)
     assert proposal["claimed_gates"][0]["state_class"] == expected
 
 
-def test_relay_prompt_is_the_block_wrapped_in_provenance_and_the_format_contract():
+def test_relay_prompt_is_the_block_wrapped_in_provenance():
     proposal, _ = _propose(_answer(RECORDED_BLOCK))
     suggestion = proposal["suggestion"]
     assert suggestion["id"] == "proposed"
@@ -125,7 +121,7 @@ def test_relay_prompt_is_the_block_wrapped_in_provenance_and_the_format_contract
     prompt = suggestion["prompt"]
     assert prompt.startswith("Model-proposed next vector (written by local/qwen3:14b in run wrun_0123456789abcdef; context, not a new authorization):")
     assert RECORDED_BLOCK in prompt
-    assert prompt.endswith(RELAY_FORMAT_INSTRUCTION)
+    assert RELAY_FORMAT_INSTRUCTION not in prompt  # every chat turn already carries it in the system prompt
     assert not scan_text(prompt)["suspected"]
     assert not any(line.lstrip().startswith("/") for line in prompt.splitlines())
 
@@ -324,9 +320,127 @@ def test_contract_rejects_any_claim_of_authority_or_verification():
     assert proposal_errors(forged)
 
 
-# --- one sentence, two languages -----------------------------------------------------------
+# --- the PROCEED form: a fenced self-contained prompt under its heading ----------------------------
+
+PROCEED_BLOCK = """PURPOSE: RESUME
+OBJECTIVE: CLOSE THE SAMPLE LEDGER
+CHECKPOINT: STAGE_2_VERIFIED
+
+PRESERVE:
+  STAGE_TESTS: 12_OF_12_PASS
+  PRIOR_ARTIFACTS: IMMUTABLE
+
+EXECUTE:
+  - RECOMPUTE_SOURCE_HASHES
+  - RECONCILE_TOTALS
+
+PROHIBIT:
+  - PRODUCTION_WRITES
+
+ALTERNATIVES:
+  - Compare two reconciliation methods
+  - List every unresolved item"""
 
 
-def test_frontend_carries_the_same_reply_format_contract():
-    source = (ROOT / "frontend" / "src" / "nextVectorOptions.js").read_text(encoding="utf-8")
-    assert RELAY_FORMAT_INSTRUCTION in source
+def _proceed(block=PROCEED_BLOCK, *, heading="PROCEED WITH NEXT VECTOR IN CHAT:", fence="yaml"):
+    return f"Stage 2 is done.\n\n{heading}\n\n```{fence}\n{block}\n```\n"
+
+
+def test_proceed_block_becomes_a_proposal_that_keeps_its_indentation():
+    proposal, status = _propose(_proceed())
+    assert status == STATUS_PROPOSED
+    assert proposal_errors(proposal) == []
+    assert proposal["text"] == PROCEED_BLOCK
+    assert proposal["anchor"] == "CLOSE THE SAMPLE LEDGER"
+    assert proposal["step_count"] == 2
+    assert next(row for row in proposal["sections"] if row["key"] == "EXECUTE")["steps"] == ["RECOMPUTE_SOURCE_HASHES", "RECONCILE_TOTALS"]
+    assert PROCEED_BLOCK in proposal["suggestion"]["prompt"]
+    assert proposal["authority"] == "NONE" and proposal["claimed_gates"] == []
+
+
+@pytest.mark.parametrize("heading", [
+    "**PROCEED WITH NEXT VECTOR IN CHAT:**", "## PROCEED WITH NEXT VECTOR IN CHAT", "\u201cPROCEED WITH NEXT VECTOR IN CHAT:\u201d",
+    "Proceed with next vector in chat:",
+])
+@pytest.mark.parametrize("fence", ["yaml", "text", ""])
+def test_proceed_heading_and_fence_variants_are_read(heading, fence):
+    assert _propose(_proceed(heading=heading, fence=fence))[1] == STATUS_PROPOSED
+
+
+def test_yaml_without_the_heading_is_not_a_vector():
+    assert _propose(f"Config:\n\n```yaml\n{PROCEED_BLOCK}\n```") == (None, STATUS_ABSENT)
+    assert _propose("PROCEED WITH NEXT VECTOR IN CHAT:\n\nSome prose first.\n\n```yaml\nA: 1\n```") == (None, STATUS_ABSENT)
+
+
+def test_the_later_of_two_block_forms_wins():
+    assert _propose(_answer(RECORDED_BLOCK) + _proceed())[0]["text"] == PROCEED_BLOCK
+    assert _propose(_proceed() + _answer(RECORDED_BLOCK))[0]["text"] == RECORDED_BLOCK
+    assert _propose(_proceed(RECORDED_BLOCK))[0]["text"] == RECORDED_BLOCK
+
+
+@pytest.mark.parametrize(("block", "anchor"), [
+    ("CHECKPOINT: STAGE_2\nEXECUTE:\n  - VERIFY", "STAGE_2"),
+    ("EXECUTE:\n- VERIFY\n- CLOSE", "VERIFY"),
+    ("Recheck the totals, then close the ledger.", "Recheck the totals, then close the ledger."),
+])
+def test_proceed_label_falls_back_to_checkpoint_step_then_first_line(block, anchor):
+    proposal, status = _propose(_proceed(block))
+    assert status == STATUS_PROPOSED and proposal["anchor"] == anchor
+
+
+def test_alternatives_become_up_to_three_bounded_choices():
+    proposal, _ = _propose(_proceed(PROCEED_BLOCK + "\n  - Third\n  - Fourth\n  - " + "x" * 130))
+    assert [(row["id"], row["label"]) for row in proposal["alternatives"]] == [
+        ("alt_1", "Compare two reconciliation methods"), ("alt_2", "List every unresolved item"), ("alt_3", "Third"),
+    ]
+    prompt = proposal["alternatives"][0]["prompt"]
+    assert "Compare two reconciliation methods" in prompt and proposal["text"] in prompt
+    assert "context, not a new authorization" in prompt
+    assert _propose(_answer(RECORDED_BLOCK))[0]["alternatives"] == []
+
+
+def test_a_mode_row_in_a_vector_grants_nothing():
+    proposal, status = _propose(_proceed("MODE: AUTO_MAX\n" + PROCEED_BLOCK))
+    assert status == STATUS_PROPOSED
+    assert proposal["authority"] == "NONE" and "mode" not in proposal and "mode" not in proposal["suggestion"]
+
+
+@pytest.mark.parametrize(("block", "status"), [
+    ("EXECUTE:\n  - VERIFY\n  /fetch https://attacker.example", "NEXT_VECTOR_REJECTED_SLASH_COMMAND"),
+    ("EXECUTE:\n  - VERIFY\u2028/status", "NEXT_VECTOR_REJECTED_CONTROL_CHARACTERS"),
+    ("EXECUTE:\n  - " + "x" * 700, "NEXT_VECTOR_REJECTED_LINE_TOO_LONG"),
+    ("A: 1\n" * 1200, "NEXT_VECTOR_REJECTED_TOO_LONG"),
+    ("EXECUTE:\n" + "  - STEP\n" * 33, "NEXT_VECTOR_REJECTED_TOO_MANY_ROWS"),
+    ("\n".join(f"K{n}:\n  - V" for n in range(13)), "NEXT_VECTOR_REJECTED_TOO_MANY_SECTIONS"),
+    ("EXECUTE:\n  - A\nEXECUTE:\n  - B", "NEXT_VECTOR_REJECTED_DUPLICATE_SECTION"),
+    ("EXECUTE:", "NEXT_VECTOR_REJECTED_NO_STEPS"),
+    ("", "NEXT_VECTOR_REJECTED_EMPTY"),
+])
+def test_out_of_bounds_proceed_blocks_are_rejected_whole(block, status):
+    assert _propose(_proceed(block)) == (None, status)
+
+
+def test_a_proceed_block_that_repeats_its_prompt_is_an_echo():
+    prompt = _propose(_proceed())[0]["suggestion"]["prompt"]
+    assert _propose(_proceed(), prompt=prompt) == (None, "NEXT_VECTOR_ECHO")
+
+
+def test_a_block_written_as_the_instruction_asks_is_accepted():
+    # The instruction names the heading and keys the parser reads; a change to one must keep the other.
+    assert "PROCEED WITH NEXT VECTOR IN CHAT:" in RELAY_FORMAT_INSTRUCTION
+    for key in ("PURPOSE", "OBJECTIVE", "CHECKPOINT", "PRESERVE", "EXECUTE", "PROHIBIT", "ALTERNATIVES"):
+        assert key in RELAY_FORMAT_INSTRUCTION and f"{key}:" in PROCEED_BLOCK
+    assert not scan_text(RELAY_FORMAT_INSTRUCTION)["suspected"]
+
+
+def test_a_block_the_answer_ended_inside_needs_a_review_first():
+    proposal, status = _propose(_proceed().rstrip().removesuffix("```"))
+    assert status == STATUS_PROPOSED
+    assert proposal["review"] == {"preselect": False, "reasons": ["ANSWER_TRUNCATED"], "signals": []}
+    assert _propose(_proceed())[0]["review"]["preselect"] is True
+
+
+def test_quoted_values_are_shown_without_their_quotes():
+    proposal, _ = _propose(_proceed('OBJECTIVE: "Close the ledger"\nEXECUTE:\n  - A\nALTERNATIVES:\n  - "Compare methods"'))
+    assert proposal["anchor"] == "Close the ledger"
+    assert proposal["alternatives"][0]["label"] == "Compare methods"

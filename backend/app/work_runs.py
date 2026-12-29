@@ -28,7 +28,7 @@ Guarantees (MOB F02-F04, F07-F09, F13-F16, F18; TGT-014, TGT-018):
 - Stop halts before the next step and records INTERRUPTED, listing any
   call that was in flight. A process restart marks RUNNING runs
   INTERRUPTED; runs waiting on approval or input resume after restart.
-- An answer that closes with a NEXT VECTOR block yields a ``next_vector``
+- Every chat turn asks for a next-vector block. An answer that closes with one yields a ``next_vector``
   event: a proposal the user may start as the next message. It is data.
   Nothing here submits it, and it approves nothing (see ``next_vector``).
 """
@@ -57,7 +57,7 @@ from .mcp_servers import agent_tools as mcp_agent_tools
 from .model_routing_policy import ModelRoutingError, plan_model_route
 from .next_vector import STATUS_ABSENT as NEXT_VECTOR_ABSENT
 from .next_vector import STATUS_ECHO as NEXT_VECTOR_ECHO
-from .next_vector import propose_next_vector
+from .next_vector import RELAY_FORMAT_INSTRUCTION, SUGGESTION_ID, bounded_label, proposal_errors, propose_next_vector
 from .response_flow import (
     InteractionError,
     build_response_envelope,
@@ -374,6 +374,7 @@ def summarize_run(run: dict[str, Any], cfg: Settings = settings) -> dict[str, An
         "paused_from": run.get("paused_from"),
         "paused_at": run.get("paused_at"),
         "retry_of": run.get("retry_of"),
+        "vector_ref": run.get("vector_ref"),
         "context_usage": run.get("context_usage"),
         "tool_summary": summarize_tool_calls(calls),
         # Subagents this run started: number, state, steps and how many actions each proposed; never the task text.
@@ -513,8 +514,14 @@ def submit_message(
     require_idle: bool = False,
     attachment_ids: list[str] | None = None,
     retry_of: str | None = None,
+    vector_ref: dict[str, Any] | None = None,
+    after_run_id: str | None = None,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
+    """Add a message to a chat as a run.
+
+    vector_ref records which stored next vector the message came from. after_run_id accepts the message only
+    while that run is still the newest one in the chat."""
     ensure_db(cfg.sqlite_path)
     text = (prompt or "").strip()
     if not text:
@@ -560,6 +567,12 @@ def submit_message(
             ).fetchone()
             if active is not None:
                 raise RunError("ERROR_RUN_CONFLICTING_ACTIVE", str(active["run_id"]))
+        if after_run_id:
+            newest = conn.execute(
+                "SELECT run_id FROM work_runs WHERE conversation_id = ? ORDER BY queue_seq DESC LIMIT 1", (conversation_id,)
+            ).fetchone()
+            if newest is None or newest["run_id"] != after_run_id:
+                raise RunError("ERROR_NEXT_VECTOR_STALE", "The chat has moved on since this next vector was offered.")
         seq_row = conn.execute("SELECT COALESCE(MAX(queue_seq), 0) AS seq FROM work_runs").fetchone()
         queue_seq = int(seq_row["seq"]) + 1
         run_id = stable_id("wrun", conversation_id, text, now, str(queue_seq))
@@ -582,6 +595,8 @@ def submit_message(
             body["attachments"] = carried
         if retry_of:
             body["retry_of"] = retry_of
+        if vector_ref:
+            body["vector_ref"] = dict(vector_ref)
         body["run_manifest"] = _project_run_manifest({**body, "state": "QUEUED"})
         conn.execute(
             "INSERT INTO work_runs (run_id, conversation_id, queue_seq, state, idempotency_key, version, payload_json) VALUES (?, ?, ?, 'QUEUED', ?, 1, ?)",
@@ -604,6 +619,57 @@ def submit_message(
         stop_run(active_id, reason="SUPERSEDED_BY_NEW_MESSAGE", cfg=cfg)
     _dispatch(conversation_id, cfg)
     return {"status": "RUN_SUBMITTED", "run": get_run(run_id, cfg), "ahead": int(position)}
+
+
+def start_next_vector(
+    conversation_id: str,
+    source_run_id: str,
+    vector_sha256: str,
+    *,
+    choice: str = SUGGESTION_ID,
+    options: dict[str, Any] | None = None,
+    idempotency_key: str | None = None,
+    cfg: Settings = settings,
+) -> dict[str, Any]:
+    """Start a next vector this chat was offered, by reference. Called only for an explicit user action.
+
+    The prompt is read from the stored proposal, so the caller names what the person saw and never sends text.
+    The run is an ordinary ask-first message: it approves nothing and a repeated key returns the first run."""
+    try:
+        source = get_run(source_run_id, cfg)
+    except RunError:
+        source = None
+    if source is None or source["conversation_id"] != conversation_id or source["state"] != "COMPLETED":
+        raise RunError("ERROR_NEXT_VECTOR_NOT_FOUND", "No finished run in this chat offers that next vector.")
+    with get_connection(cfg.sqlite_path) as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM run_events WHERE run_id = ? AND event_type = 'next_vector' ORDER BY seq DESC LIMIT 1", (source_run_id,)
+        ).fetchone()
+    proposal = json.loads(row["payload_json"])["data"] if row is not None else None
+    if proposal is None or proposal_errors(proposal):
+        raise RunError("ERROR_NEXT_VECTOR_NOT_FOUND", "That run has no usable next vector.")
+    if proposal["vector_sha256"] != vector_sha256:
+        raise RunError("ERROR_NEXT_VECTOR_CHANGED", "The next vector is not the one that was shown.")
+    chosen = next((item for item in (proposal["suggestion"], *proposal.get("alternatives", [])) if item["id"] == choice), None)
+    if chosen is None:
+        raise RunError("ERROR_NEXT_VECTOR_NOT_FOUND", "That run does not offer this choice.")
+    return submit_message(
+        conversation_id,
+        chosen["prompt"],
+        mode="ask",
+        options=options,
+        idempotency_key=idempotency_key,
+        require_idle=True,
+        after_run_id=source_run_id,
+        vector_ref={
+            "source_run_id": source_run_id,
+            "vector_id": proposal["vector_id"],
+            "vector_sha256": proposal["vector_sha256"],
+            "label": bounded_label(proposal["anchor"]) if choice == SUGGESTION_ID else chosen["label"],
+            "choice": choice,
+        },
+        cfg=cfg,
+    )
 
 
 def _dispatch(conversation_id: str, cfg: Settings) -> str | None:
@@ -647,6 +713,7 @@ def edit_queued_run(run_id: str, prompt: str, *, expected_version: int, cfg: Set
         if run["version"] != expected_version:
             raise RunError("ERROR_RUN_VERSION_CONFLICT", "The message changed since it was loaded.")
         run["prompt"] = text
+        run.pop("vector_ref", None)  # the text is the person's own now
         run["edited_at"] = utc_now()
         _save(conn, run)
     return get_run(run_id, cfg)
@@ -771,6 +838,7 @@ def retry_run(run_id: str, cfg: Settings = settings) -> dict[str, Any]:
         idempotency_key=f"retry:{run_id}",
         attachment_ids=[item["attachment_id"] for item in run.get("attachments") or []],
         retry_of=run_id,
+        vector_ref=run.get("vector_ref"),
         cfg=cfg,
     )
 
@@ -1341,6 +1409,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
         budget_exhausted=exhausted,
         repo=repo,
         attachments=_run_attachments(run, cfg),
+        closing_instruction=RELAY_FORMAT_INSTRUCTION,
     )
     try:
         turn = generate_turn(
@@ -1349,6 +1418,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             model_provider=route["selected_provider"],
             model_name=route["selected_model"],
             cfg=cfg,
+            closing_block=True,
         )
     except ModelProviderError as exc:
         _fail(run_id, exc.status, exc.detail, cfg)
@@ -1643,6 +1713,7 @@ def _phase_answer(run: dict[str, Any], cfg: Settings) -> None:
             allow_ungrounded=True,
             answer_override=(run.get("agent") or {}).get("final"),
             attachments=_run_attachments(run, cfg),
+            closing_instruction=RELAY_FORMAT_INSTRUCTION,
         )
     except (ModelProviderError, ModelRoutingError, ValueError) as exc:
         status = getattr(exc, "status", None) or str(exc)

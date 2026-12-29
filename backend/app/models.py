@@ -224,6 +224,19 @@ class MessageRequest(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
+class NextVectorStartRequest(BaseModel):
+    """Names a next vector the chat was shown. The prompt itself stays on the server, so extra fields are refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str = Field(min_length=1, max_length=80)
+    vector_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    choice: Literal["proposed", "alt_1", "alt_2", "alt_3"] = "proposed"
+    # Required: a double tap or a lost reply must never start the vector twice.
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    options: RunOptions = Field(default_factory=RunOptions)
+
+
 class ConnectorRequest(BaseModel):
     name: str | None = Field(default=None, max_length=60)
     transport: Literal["stdio", "http"] | None = None

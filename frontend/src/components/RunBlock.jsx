@@ -311,21 +311,32 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, onOpen
   // Save and Share appear once the answer is complete, never on text that is still streaming.
   const answerFile =
     view.answer && TERMINAL_STATES.has(view.state)
-      ? { title: String(userEdit?.content ?? view.prompt ?? ""), citations: view.citations, records: answerRecords(view.artifacts) }
+      ? { title: String(userEdit?.content ?? view.vectorLabel ?? view.prompt ?? ""), citations: view.citations, records: answerRecords(view.artifacts) }
       : null;
+
+  const userMessage = (
+    <EditableMessage
+      text={String(userEdit?.content ?? view.prompt ?? "")}
+      revision={Number(userEdit?.revision || 0)}
+      edited={Boolean(userEdit)}
+      onSave={(content, revision) => onEditMessage(userMessageKey, content, revision)}
+      announce={announce}
+    >
+      {view.mode !== "ask" && <span className="mode-tag">{view.mode}</span>}
+    </EditableMessage>
+  );
 
   return (
     <article className="run" aria-busy={view.state === "RUNNING"} data-state={view.state}>
       <div className="bubble user-bubble">
-        <EditableMessage
-          text={String(userEdit?.content ?? view.prompt ?? "")}
-          revision={Number(userEdit?.revision || 0)}
-          edited={Boolean(userEdit)}
-          onSave={(content, revision) => onEditMessage(userMessageKey, content, revision)}
-          announce={announce}
-        >
-          {view.mode !== "ask" && <span className="mode-tag">{view.mode}</span>}
-        </EditableMessage>
+        {view.vectorLabel && !userEdit ? (
+          <details className="vector-line">
+            <summary>
+              <span className="sr-only">Next vector: </span>{view.vectorLabel}
+            </summary>
+            {userMessage}
+          </details>
+        ) : userMessage}
         {view.attachments.length > 0 && (
           <ul className="attachment-list sent" aria-label="Files attached to this message">
             {view.attachments.map((row) => (
