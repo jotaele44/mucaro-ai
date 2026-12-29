@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, streamPullEvents } from "../api.js";
 import { ConfirmSheet } from "./ConfirmSheet.jsx";
+import { ModelRuntimeStatus } from "./ModelRuntimeStatus.jsx";
 import { useOnline } from "../online.js";
 import { applyPullEvent, formatBytes, isFinished, originText, pullErrorText, pullPercent, pullStateText } from "../modelPulls.js";
+import { modelInventory } from "../modelRuntimeStatus.js";
 
 const RECONNECT_MS = 2000;
 const RECONNECT_TRIES = 15;
@@ -23,9 +25,15 @@ export function ModelStore({ announce: announceProp = () => {}, onChanged: onCha
   const callbacks = useRef({ announce: announceProp, onChanged: onChangedProp });
   callbacks.current = { announce: announceProp, onChanged: onChangedProp };
   const announce = useCallback((text) => callbacks.current.announce(text), []);
-  const onChanged = useCallback(() => callbacks.current.onChanged(), []);
-  const [models, setModels] = useState(null);
-  const [unreadable, setUnreadable] = useState([]);
+  const [storeVersion, setStoreVersion] = useState(0); // bumped when the store changes, so the engine status reloads
+  const onChanged = useCallback(() => {
+    callbacks.current.onChanged();
+    setStoreVersion((version) => version + 1);
+  }, []);
+  const [inventory, setInventory] = useState(null); // the store as last read; null while unknown
+  const [storeError, setStoreError] = useState(null);
+  const models = inventory?.models ?? null;
+  const unreadable = inventory?.unreadable ?? [];
   const [partials, setPartials] = useState([]);
   const [pull, setPull] = useState(null);
   const [lostTrack, setLostTrack] = useState(false);
@@ -40,14 +48,20 @@ export function ModelStore({ announce: announceProp = () => {}, onChanged: onCha
   const id = useId();
   const following = useRef(null); // { id, controller } of the download being followed
   const alive = useRef(true);
+  const storeRead = useRef(0); // only the newest read of the store may set its state
 
+  // The store and the downloads are read together but fail apart: a store that cannot be read is said to be unknown
+  // (never shown as empty), and the downloads are still shown.
   const refresh = useCallback(async () => {
-    const [store, jobs] = await Promise.all([api.engineModels(), api.pulls()]);
-    if (!alive.current) return null;
-    setModels(store.models || []);
-    setUnreadable(store.unreadable || []);
-    setPartials(jobs.partials || []);
-    return jobs.pulls || [];
+    const read = ++storeRead.current;
+    const [store, jobs] = await Promise.allSettled([api.engineModels(), api.pulls()]);
+    if (!alive.current || storeRead.current !== read) return null;
+    const next = store.status === "fulfilled" ? modelInventory(store.value) : null;
+    setInventory(next);
+    setStoreError(next ? null : store.status === "rejected" ? store.reason : new Error("INVALID_MODEL_STORE_STATUS"));
+    if (jobs.status === "rejected") throw jobs.reason;
+    setPartials(jobs.value.partials || []);
+    return jobs.value.pulls || [];
   }, []);
 
   // Follow one download to its end. The event stream is re-opened if it drops; the job itself is the source of truth,
@@ -181,8 +195,13 @@ export function ModelStore({ announce: announceProp = () => {}, onChanged: onCha
         Models kept in Mucaro's own store, for the built-in engine. A model runs on this computer; nothing you ask it leaves this device.
       </p>
 
-      {models === null && !error && <p className="muted small">Loading…</p>}
-      {models?.length === 0 && <p className="muted small" data-testid="model-store-empty">No model in the store yet. Download one below, or add a file you already have with “mucaro engine import”.</p>}
+      {models === null && !storeError && !error && <p className="muted small">Loading…</p>}
+      {storeError && (
+        <p className="small warning-inline" role="alert" data-testid="model-inventory-unavailable">
+          The list of stored models could not be read, so what is in the store is unknown. <span className="mono">{storeError.status || "INVALID_MODEL_STORE_STATUS"}</span>
+        </p>
+      )}
+      {inventory?.empty && <p className="muted small" data-testid="model-store-empty">No model in the store yet. Download one below, or add a file you already have with “mucaro engine import”.</p>}
       {models?.length > 0 && (
         <ul className="model-list" aria-label="Models in the store">
           {models.map((model) => (
@@ -206,6 +225,13 @@ export function ModelStore({ announce: announceProp = () => {}, onChanged: onCha
           {unreadable.length} model record{unreadable.length === 1 ? "" : "s"} in the store could not be read: {unreadable.map((row) => row.manifest).join(", ")}.
         </p>
       )}
+      {inventory && !inventory.empty && (
+        <p className="muted small" data-testid="model-inventory-count">
+          Ready to use: {inventory.complete} · File missing: {inventory.incomplete} · Unreadable records: {unreadable.length}
+        </p>
+      )}
+
+      <ModelRuntimeStatus refreshKey={storeVersion} onRefresh={() => { setError(null); refresh().catch((err) => alive.current && setError(err)); }} />
 
       <form className="model-pull-form" onSubmit={start} aria-label="Download a model">
         <label className="field">
