@@ -3752,8 +3752,13 @@ def main(argv: Sequence[str] | None = None, cfg: Settings = settings) -> int:
         return 2
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ in {"__main__", "__mp_main__"}:
+    # Run as a module, this file is __main__, or __mp_main__ in a child process such as `serve --reload`.
+    # The handlers below import backend.app.cli, so load that copy first and run the command from it.
+    from .cli import main as canonical_main
+
+    if __name__ == "__main__":
+        raise SystemExit(canonical_main())
 
 
 

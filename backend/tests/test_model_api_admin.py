@@ -145,7 +145,8 @@ def test_the_mac_app_store_edition_reports_and_refuses(guarded: Settings) -> Non
 def test_a_key_is_shown_once_listed_without_its_secret_and_revoked_at_once(mucaro: TestClient, guarded: Settings) -> None:
     created = mucaro.post("/model-api/keys", json={"name": "my editor", "scopes": ["inference", "manage"]}, headers=AUTH)
     key = created.json()["key"]
-    secret = key.rsplit("-", 1)[1]
+    secret = key.split("-", 2)[2]  # The secret is random and can contain "-" itself.
+    assert len(secret) == 43
     assert created.status_code == 200 and key.startswith("mk-") and created.json()["record"]["scopes"] == ["inference", "manage"]
     assert mucaro.post("/model-api/keys", json={"name": "plain"}, headers=AUTH).json()["record"]["scopes"] == ["inference"]
 
