@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from "react";
-import {Icon} from "../components/WorkspaceDirectory.jsx";
+import {Icon} from "../components/Sidebar.jsx";
 import {MucaroStage} from "./MucaroStage.jsx";
 import "./mucaro-home.css";
 import {dockMagnet,DOCK_ICON_SIZE,DOCK_GLYPH_SIZE} from "./dock-magnet.mjs";
@@ -80,7 +80,7 @@ function DockIcon({name}) {
  return <span className="dock-icon-slot" aria-hidden="true"><span className="dock-icon"><Icon name={name} size={DOCK_GLYPH_SIZE}/></span></span>;
 }
 
-export function MucaroHome({visible,large,state="idle",onVisible,onOpenChat,onOpenWorkspaces,onOpenTasks,t=x=>x}) {
+export function MucaroHome({visible,large,state="idle",onVisible,onOpenChat,onOpenWorkspaces,onOpenAgent,t=x=>x}) {
   const magnet=useDockMagnet();
   return <section className="mucaro-home mucaro-reference" aria-labelledby="mucaro-home-title">
     <MucaroStage visible={visible} large={large} onVisible={onVisible} state={state} />
@@ -96,10 +96,10 @@ export function MucaroHome({visible,large,state="idle",onVisible,onOpenChat,onOp
       <button type="button" aria-label="Open Chat" className="mucaro-home-primary" onClick={onOpenChat} title={t("Open Chat")}>
         <DockIcon name="chat"/><span className="dock-label">{t("Chat")}</span>
       </button>
-      <button type="button" onClick={onOpenTasks} title={t("Tasks")} aria-label={t("Open Tasks")}>
-        <DockIcon name="tasks"/><span className="dock-label">{t("Tasks")}</span>
+      <button type="button" onClick={onOpenAgent} title={t("Mucarito Agent")} aria-label={t("Open Mucarito Agent")}>
+        <DockIcon name="agent"/><span className="dock-label">{t("Agent")}</span>
       </button>
-      <button type="button" className="mucaro-home-tools" aria-haspopup="dialog" onClick={onOpenWorkspaces} title={t("Workspaces")}>
+      <button type="button" className="mucaro-home-tools" onClick={onOpenWorkspaces} title={t("Workspaces")}>
         <DockIcon name="workbench"/><span className="dock-label">{t("Workspaces")}</span>
       </button>
     </nav>

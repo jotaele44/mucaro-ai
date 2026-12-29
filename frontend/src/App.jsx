@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
 import { AgentWorkspace } from "./components/agent/AgentWorkspace.jsx";
 import { agentBadge, agentPulse } from "./agentView.js";
 import { agentMood } from "./companionPerch.js";
 import { CompanionAnchor } from "./components/CompanionAnchor.jsx";
+import { FirstChatFlight, captureOwl } from "./companion/FirstChatFlight.jsx";
+import { MucaroHome } from "./companion/MucaroHome.jsx";
 import { TokenGate } from "./components/TokenGate.jsx";
 import { IDLE_ACTIVITY_POLL_MS, notificationState, notificationsFor, showNotifications } from "./notifications.js";
 import { ACTIVITY_POLL_MS, anyBusy, applyActivity, attentionCount, reconcileSeen, threadMarker } from "./threadActivity.js";
@@ -19,7 +22,7 @@ import { useOnline } from "./online.js";
 import { Sidebar, Icon } from "./components/Sidebar.jsx";
 import { useSidebar } from "./sidebarState.js";
 
-// Chat and Mucarito Agent have their own sidebar entries; these are the other workspaces.
+// Home is the brand itself, and Chat and Mucarito Agent have their own sidebar entries; these are the other workspaces.
 const WORKSPACES = [
   { id: "workbench", label: "Workbench" },
   { id: "sources", label: "Sources" },
@@ -67,7 +70,40 @@ function companionWanted() {
 const locked = (current, reason) => (current.state === "locked" && current.reason === reason ? current : { state: "locked", reason });
 
 export function App() {
-  const [view, setView] = useState("chat");
+  const [view, selectView] = useState("chat");
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const [companionShown, setCompanionShown] = useState(companionWanted);
+  // Home shows the large owl and every other page the small one. Crossing between them hands the owl over to one
+  // overlay that flies from where it was to where it will be ("transforming"), as the companion was designed.
+  const owlPhase = useRef("small-session");
+  const [owlLaunch, setOwlLaunch] = useState("small-session");
+  const [flight, setFlight] = useState(null);
+  const settleOwl = useCallback((destination) => {
+    // The flight calls this with no argument once it lands.
+    const phase = (typeof destination === "string" ? destination : viewRef.current) === "home" ? "large-launch" : "small-session";
+    owlPhase.current = phase;
+    setOwlLaunch(phase);
+    setFlight(null);
+  }, []);
+  const setView = useCallback((next) => {
+    const from = viewRef.current;
+    if (from === next) return;
+    const crossing = from === "home" || next === "home" || owlPhase.current === "transforming";
+    // Read before the old page goes away; an interrupted flight is picked up where it is.
+    const origin = crossing && companionShown ? captureOwl() : null;
+    // In one commit, so no frame shows two owls or none.
+    flushSync(() => {
+      if (origin) {
+        owlPhase.current = "transforming";
+        setOwlLaunch("transforming");
+        setFlight({ origin, destination: next === "home" ? "home" : "small" });
+      } else if (crossing) {
+        settleOwl(next);
+      }
+      selectView(next);
+    });
+  }, [companionShown, settleOwl]);
   const [conversations, setConversations] = useState([]);
   // False until the list has been read once: an empty list before that says nothing about what was seen.
   const [listLoaded, setListLoaded] = useState(false);
@@ -78,8 +114,9 @@ export function App() {
   const sidebar = useSidebar();
   // What the agent is doing and what it waits on, for the sidebar badge. Read with the activity poll, never per render.
   const [agentOverview, setAgentOverview] = useState(null);
+  // Counts requests from Home to open the sidebar at its Workspaces group.
+  const [groupRequest, setGroupRequest] = useState(0);
   const [chatOwlMood, setChatOwlMood] = useState("idle");
-  const [companionShown, setCompanionShown] = useState(companionWanted);
   const [modes, setModes] = useState(null);
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...stored("mucaro.options", {}) }));
   const [message, setMessage] = useState("");
@@ -279,13 +316,14 @@ export function App() {
   useEffect(() => persist("mucaro.options", options), [options]);
 
   const showCompanion = useCallback((shown) => {
+    if (!shown && owlPhase.current === "transforming") settleOwl();
     setCompanionShown(shown);
     try {
       window.localStorage.setItem(COMPANION_KEY, shown ? "1" : "0");
     } catch {
       /* storage unavailable: the choice lasts for this page */
     }
-  }, []);
+  }, [settleOwl]);
 
   // The owl's own menu: "Open Chat" from another page, and "Hide companion".
   useEffect(() => {
@@ -300,7 +338,22 @@ export function App() {
       window.removeEventListener("mucarito-open-chat", openChat);
       window.removeEventListener("mucaro-rc2-hide", hide);
     };
-  }, [announce, showCompanion]);
+  }, [announce, setView, showCompanion]);
+
+  // Focus follows a crossing: to Home's title, and back to the page when the Home control that was used is gone.
+  const lastView = useRef(view);
+  useEffect(() => {
+    const from = lastView.current;
+    lastView.current = view;
+    if (from === view) return;
+    if (view === "home") document.getElementById("mucaro-home-title")?.focus({ preventScroll: true });
+    else if (from === "home" && document.activeElement === document.body) document.getElementById("main")?.focus({ preventScroll: true });
+  }, [view]);
+
+  function openHome() {
+    setView("home");
+    sidebar.closeOnMobile();
+  }
 
   function openConversation(id) {
     setActiveId(id);
@@ -311,7 +364,7 @@ export function App() {
 
   const visible = conversations.filter((row) => row.title.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className="app" data-sidebar={sidebar.open ? "open" : "closed"} data-instant={sidebar.instant ? "true" : undefined} style={{ "--sidebar-opacity": sidebar.opacity }}>
+    <div className="app" data-sidebar={sidebar.open ? "open" : "closed"} data-instant={sidebar.instant ? "true" : undefined} data-owl-launch={owlLaunch} style={{ "--sidebar-opacity": sidebar.opacity }}>
       <a className="skip-link" href="#main">Skip to content</a>
       <Sidebar
         id="app-sidebar"
@@ -327,6 +380,8 @@ export function App() {
           setView("agent");
           sidebar.closeOnMobile();
         }}
+        onOpenHome={openHome}
+        groupRequest={groupRequest}
         agentBadge={agentBadge(agentOverview)}
         filter={filter}
         onFilter={setFilter}
@@ -362,7 +417,7 @@ export function App() {
               {attention === 1 ? "1 other conversation has something new." : `${attention} other conversations have something new.`}
             </span>
           )}
-          <span className="brand-inline">Múcaro AI</span>
+          <button type="button" className="brand-inline" aria-label="Múcaro AI, Home" aria-current={view === "home" ? "page" : undefined} onClick={openHome}>Múcaro AI</button>
           {/* Where Mucarito perches while the sidebar is hidden, and on a phone. */}
           <span className="companion-perch" data-companion-perch="bar" aria-hidden="true" />
         </div>
@@ -379,6 +434,20 @@ export function App() {
         )}
         {health.state === "checking" && <p className="muted center pad">Starting…</p>}
         {health.state === "locked" && <TokenGate reason={health.reason} busy={gateBusy} onSubmit={submitToken} onRetry={retry} />}
+        {health.state === "ok" && view === "home" && (
+          <MucaroHome
+            visible={companionShown}
+            large
+            state={agentMood(agentOverview)}
+            onVisible={showCompanion}
+            onOpenChat={() => setView("chat")}
+            onOpenAgent={() => setView("agent")}
+            onOpenWorkspaces={() => {
+              setGroupRequest((count) => count + 1);
+              sidebar.setOpen(true);
+            }}
+          />
+        )}
         {health.state === "ok" && view === "chat" && (
           <ChatView
             reconnect={reconnect}
@@ -407,6 +476,7 @@ export function App() {
         {health.state === "ok" && view === "artifacts" && <ArtifactsWorkspace announce={announce} />}
         {health.state === "ok" && view === "settings" && <SettingsWorkspace options={options} onOptionsChange={setOptions} announce={announce} companionShown={companionShown} onShowCompanion={showCompanion} />}
       </main>
+      {flight && companionShown && health.state === "ok" && <FirstChatFlight origin={flight.origin} destination={flight.destination} done={settleOwl} />}
       <div className="sr-only" role="status" aria-live="polite">{message}</div>
     </div>
   );
