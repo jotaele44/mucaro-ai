@@ -554,7 +554,7 @@
       "base_branch": "claude/dreamy-pascal-ya37xa (pull request 434)",
       "source_head_sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
       "source_tree_sha": "85a227b96c2801efcbed676d4c7a2ed8af7f5989",
-      "note": "The commit that adds this section changes only this file.",
+      "note": "Commits after source_head_sha change only this file and README.md.",
       "commits": [
         {
           "sha": "177863d141d72d10e3530c921c03aa8a1d689b2e",
