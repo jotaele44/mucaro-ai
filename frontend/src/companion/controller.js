@@ -273,7 +273,9 @@ function mountSprite(){
   const [x,y]=ty[pose], dy=(236-SPRITE_BOUNDS[pose][3])*size/256
   if(pet.dataset.pose!==pose)art.style.backgroundPosition=x*20+"% "+y*20+"%"
   art.style.transform="translate("+sway+"px,"+((phase==="flight"?0:dy)-lift)+"px) rotate("+tilt+"deg)"
-  if(!animation)pet.style.transform=transform(pos)
+  // In step with the flight too: WebKit can drop a finished animation before the next frame, and the owl's own
+  // transform was then still the perch it had left.
+  pet.style.transform=transform(pos)
   if(pet.style.pointerEvents!==(trip||suspended?"none":"auto"))pet.style.pointerEvents=trip||suspended?"none":"auto";
   if(suspendedDirectory){
    const b=suspendedDirectory.getBoundingClientRect(),[x,y]=pos;
