@@ -445,5 +445,93 @@
     "path": "frontend/public/favicon.png",
     "sha256": "d4bfa436774febb2e3e9dca2e98f9ce230a9a228cfccf8b972a0381a7665fad9",
     "changed": false
+  },
+  "post_merge_follow_up": {
+    "recorded_utc": "2026-12-28T06:13:56Z",
+    "note": "Everything above this key describes source_head_sha cd35e27 and is unchanged. This section records what happened afterwards.",
+    "history": [
+      {
+        "sha": "0d6f86f",
+        "what": "Three review fixes pushed to pull request 432 (idle workspace refresh, loaded task pages kept, task records read to the end).",
+        "rendered_qa_chromium_ci": "FAIL 97/98",
+        "rendered_qa_webkit_ci": "PASS",
+        "rendered_qa_chromium_local": "PASS 397/397"
+      },
+      {
+        "sha": "cc9eb63",
+        "what": "Pull request 432 head at merge (0d6f86f plus a merge of main), merged by the repository owner as ac4a5a9.",
+        "rendered_qa_chromium_ci": "FAIL 97/98",
+        "merged_with_red_check": true
+      }
+    ],
+    "failure": {
+      "check": "harness completed",
+      "viewport": "iphone",
+      "step": "waitRunState(COMPLETED) after 'freeform answer recorded as the choice (F12, F13)'",
+      "error": "page.waitForFunction: Timeout 20000ms exceeded",
+      "cause": "When a run ended, the chat view read the conversation's run list once. If the service had not yet started the next queued message, the chat stayed on the finished run and nothing told it the next one began. The window is in the service's hand-off after a run ends; the pause check added in pull request 432 widened it.",
+      "reproduction": "With a 1.5 s delay inserted before the hand-off (local only, never committed), the full run fails at the same step with the same count, 97/98. With the same delay and the fix, the step passes at both widths."
+    },
+    "fix": {
+      "pull_request": 434,
+      "commit": "0130bbb957b6c5a4bfbd7ace3cb6ac17be6cbee3",
+      "summary": "The chat view re-reads on a bounded backoff (250 ms doubling to 4 s, 12 tries) while a queue waits with nothing running. The QA wait reports what the page showed when it times out; pass criteria and timeouts are unchanged.",
+      "source_hashes": [
+        {
+          "path": "frontend/src/components/ChatView.jsx",
+          "sha256": "d0559b3e9f442683109df5a1bb01409f9b66b9e49cf37dfefa7ca8d4a764d60c"
+        },
+        {
+          "path": "frontend/src/feed.js",
+          "sha256": "d3a6dc59a4b0699c7d7791f7396230e25f782f0f03ca2beb6c83d43de252ce94"
+        },
+        {
+          "path": "frontend/tests/queueHandoff.test.mjs",
+          "sha256": "249916e3ec202fd09f46e5ff46cf145521469afb48aef47d6887b0c9493a7d7c"
+        },
+        {
+          "path": "frontend/package.json",
+          "sha256": "e497fc708017b220e24fc296d298f08e89bc3d3d5432b5fbddfc5d8239da40b5"
+        },
+        {
+          "path": "qa/rendered/rendered_qa.mjs",
+          "sha256": "78c77fb0714ca305d327009e5a96376611a40269b4096544676c34468ae373c9"
+        }
+      ]
+    },
+    "suites_at_fix": {
+      "backend_pytest": {
+        "where": "local container",
+        "passed": 2559,
+        "skipped": 7,
+        "failed": 0
+      },
+      "frontend_node_tests": {
+        "where": "local container",
+        "passed": 92,
+        "failed": 0
+      },
+      "rendered_qa_chromium_local": {
+        "status": "RENDERED_QA_PASS",
+        "head_sha": "0130bbb957b6c5a4bfbd7ace3cb6ac17be6cbee3",
+        "worktree_clean": true,
+        "browser": "chromium 159.0.8154.112",
+        "passed": 397,
+        "failed": 0,
+        "total": 397
+      },
+      "rendered_qa_chromium_ci": {
+        "status": "PASS",
+        "head_sha": "0130bbb957b6c5a4bfbd7ace3cb6ac17be6cbee3"
+      },
+      "rendered_qa_webkit_ci": {
+        "status": "PASS",
+        "head_sha": "0130bbb957b6c5a4bfbd7ace3cb6ac17be6cbee3"
+      }
+    },
+    "not_verified": [
+      "The macOS app build was not re-run after cd35e27.",
+      "CI counts at the fix are read from check conclusions, not from the artifact receipts."
+    ]
   }
 }

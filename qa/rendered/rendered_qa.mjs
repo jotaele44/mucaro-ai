@@ -126,15 +126,27 @@ let expectedRuns = 0;
 async function waitRunState(page, states, timeout = 20000) {
   // Waits on the newest run only once it exists, so an earlier completed run cannot satisfy the wait.
   const wanted = Array.isArray(states) ? states : [states];
-  await page.waitForFunction(
-    ([list, count]) => {
-      const runs = document.querySelectorAll("article.run");
-      const last = runs[runs.length - 1];
-      return runs.length >= count && last && list.includes(last.getAttribute("data-state"));
-    },
-    [wanted, expectedRuns],
-    { timeout },
-  );
+  try {
+    await page.waitForFunction(
+      ([list, count]) => {
+        const runs = document.querySelectorAll("article.run");
+        const last = runs[runs.length - 1];
+        return runs.length >= count && last && list.includes(last.getAttribute("data-state"));
+      },
+      [wanted, expectedRuns],
+      { timeout },
+    );
+  } catch (error) {
+    // Say what the page showed, so a timeout reads as "the run never appeared" or "it stopped in state X".
+    const shown = await page
+      .evaluate(() => ({
+        runs: [...document.querySelectorAll("article.run")].map((run) => run.getAttribute("data-state")),
+        queued: document.querySelectorAll('[aria-label="Queued messages"] li').length,
+      }))
+      .catch(() => null);
+    if (shown) error.message += ` | wanted ${wanted.join("/")} on run ${expectedRuns}; page showed runs [${shown.runs.join(", ")}] and ${shown.queued} queued`;
+    throw error;
+  }
 }
 
 async function send(page, text, { queued = false } = {}) {
