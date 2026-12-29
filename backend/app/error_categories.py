@@ -31,6 +31,9 @@ _RULES: tuple[tuple[str, str], ...] = (
     ("PERMISSION", "PERMISSION_DENIED"),
     ("AUTH_REQUIRED", "PERMISSION_DENIED"),
     ("REMOTE_ACCESS", "PERMISSION_DENIED"),
+    ("CUSTOM_INSTRUCTIONS_LOCAL_ONLY", "PERMISSION_DENIED"),  # custom instructions are edited on this computer only
+    ("CUSTOM_INSTRUCTIONS_REVISION_CONFLICT", "INPUT_INVALID"),  # saved from a stale copy: reload, then save again
+    ("CUSTOM_INSTRUCTIONS_SAVE", "INPUT_INVALID"),
     ("PRIVATE_HOST_BLOCKED", "BLOCKED_ACTION"),
     ("ROBOTS_DISALLOWED", "BLOCKED_ACTION"),
     ("DENIED", "BLOCKED_ACTION"),
