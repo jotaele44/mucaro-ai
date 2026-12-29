@@ -413,14 +413,24 @@ textarea {
   white-space: nowrap;
 }
 
-/* The companion's perch: a reserved, empty box beside the brand and in the Agent header. It takes no pointer
-   events and holds its size, so mounting the companion later moves nothing. */
+/* Mucarito's perches, beside the brand and in the Agent header. A perch is as wide as the owl's 52.8px box, so the
+   owl never lies over a control; the owl stands on the lower edge and rises above it, so the row stays low. */
 .companion-perch {
   display: inline-block;
   flex: none;
-  width: 28px;
+  width: 54px;
   height: 28px;
   pointer-events: none;
+}
+
+/* The one element the companion follows (CompanionAnchor.jsx); it lies over the perch in use. */
+.companion-anchor {
+  position: fixed;
+  pointer-events: none;
+}
+
+.companion-anchor[hidden] {
+  display: none;
 }
 
 .workspace-nav,

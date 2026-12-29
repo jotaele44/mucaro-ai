@@ -109,9 +109,10 @@ export function Sidebar({
     writeFlag("mucaro.workspacesOpen", next);
   };
   return (
+    // mucaro-workspace-directory tells the companion that this panel covers the page without being a new page.
     <nav
       id={id}
-      className="sidebar"
+      className="sidebar mucaro-workspace-directory"
       aria-label="Primary"
       data-open={sidebar.open}
       data-instant={sidebar.instant ? "true" : undefined}
@@ -122,7 +123,7 @@ export function Sidebar({
         <div className="brand">
           <img className="brand-mark" src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width="32" height="32" />
           <span className="brand-name">Múcaro AI</span>
-          {/* Where the companion perches on the Chat page. Reserved and empty until the companion layer is mounted. */}
+          {/* Where Mucarito perches while the sidebar is shown (see CompanionAnchor.jsx). */}
           <span className="companion-perch" data-companion-perch="chat" aria-hidden="true" />
         </div>
         <button type="button" ref={sidebar.closeRef} className="icon-button sidebar-close" aria-label="Close navigation" aria-controls={id} onClick={() => sidebar.setOpen(false)}>

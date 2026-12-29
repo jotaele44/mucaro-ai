@@ -3,6 +3,8 @@ import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
 import { AgentWorkspace } from "./components/agent/AgentWorkspace.jsx";
 import { agentBadge, agentPulse } from "./agentView.js";
+import { agentMood } from "./companionPerch.js";
+import { CompanionAnchor } from "./components/CompanionAnchor.jsx";
 import { TokenGate } from "./components/TokenGate.jsx";
 import { IDLE_ACTIVITY_POLL_MS, notificationState, notificationsFor, showNotifications } from "./notifications.js";
 import { ACTIVITY_POLL_MS, anyBusy, applyActivity, attentionCount, reconcileSeen, threadMarker } from "./threadActivity.js";
@@ -51,6 +53,16 @@ function persist(key, value) {
   }
 }
 
+// Whether Mucarito is shown, in the form the companion's own Home control writes it ("0" is hidden).
+const COMPANION_KEY = "mucaro.dashboard.showOwl";
+function companionWanted() {
+  try {
+    return window.localStorage.getItem(COMPANION_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 // Same object when nothing changed, so repeated refusals cause no re-render.
 const locked = (current, reason) => (current.state === "locked" && current.reason === reason ? current : { state: "locked", reason });
 
@@ -66,6 +78,8 @@ export function App() {
   const sidebar = useSidebar();
   // What the agent is doing and what it waits on, for the sidebar badge. Read with the activity poll, never per render.
   const [agentOverview, setAgentOverview] = useState(null);
+  const [chatOwlMood, setChatOwlMood] = useState("idle");
+  const [companionShown, setCompanionShown] = useState(companionWanted);
   const [modes, setModes] = useState(null);
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...stored("mucaro.options", {}) }));
   const [message, setMessage] = useState("");
@@ -264,6 +278,30 @@ export function App() {
   const attention = seen ? attentionCount(conversations, seen, openId) : 0;
   useEffect(() => persist("mucaro.options", options), [options]);
 
+  const showCompanion = useCallback((shown) => {
+    setCompanionShown(shown);
+    try {
+      window.localStorage.setItem(COMPANION_KEY, shown ? "1" : "0");
+    } catch {
+      /* storage unavailable: the choice lasts for this page */
+    }
+  }, []);
+
+  // The owl's own menu: "Open Chat" from another page, and "Hide companion".
+  useEffect(() => {
+    const openChat = () => setView("chat");
+    const hide = () => {
+      showCompanion(false);
+      announce("Mucarito is hidden. Show it again in Settings.");
+    };
+    window.addEventListener("mucarito-open-chat", openChat);
+    window.addEventListener("mucaro-rc2-hide", hide);
+    return () => {
+      window.removeEventListener("mucarito-open-chat", openChat);
+      window.removeEventListener("mucaro-rc2-hide", hide);
+    };
+  }, [announce, showCompanion]);
+
   function openConversation(id) {
     setActiveId(id);
     setView("chat");
@@ -300,7 +338,10 @@ export function App() {
         onOpenConversation={openConversation}
         onNewChat={() => openConversation(null)}
       />
-      <main id="main" className="main" tabIndex={-1} inert={sidebar.overlay}>
+      <main id="main" className="main" tabIndex={-1} inert={sidebar.overlay} data-workspace={view}>
+        {health.state === "ok" && companionShown && (
+          <CompanionAnchor view={view} sidebar={sidebar} mood={view === "chat" ? chatOwlMood : agentMood(agentOverview)} />
+        )}
         <div className="mobile-bar">
           <button
             type="button"
@@ -322,6 +363,8 @@ export function App() {
             </span>
           )}
           <span className="brand-inline">Múcaro AI</span>
+          {/* Where Mucarito perches while the sidebar is hidden, and on a phone. */}
+          <span className="companion-perch" data-companion-perch="bar" aria-hidden="true" />
         </div>
         {!online && health.state === "ok" && (
           <p className="device-offline banner" role="status" data-testid="device-offline">
@@ -348,6 +391,7 @@ export function App() {
             defaultOptions={options}
             onDefaultModelChange={(model) => setOptions((current) => ({ ...current, ...model }))}
             onOpenMemory={() => setView("memory")}
+            onCompanionMood={setChatOwlMood}
           />
         )}
         {health.state === "ok" && view === "agent" && (
@@ -361,7 +405,7 @@ export function App() {
         {health.state === "ok" && view === "ocr" && <OcrWorkspace announce={announce} />}
         {health.state === "ok" && view === "code" && <CodeWorkspace announce={announce} />}
         {health.state === "ok" && view === "artifacts" && <ArtifactsWorkspace announce={announce} />}
-        {health.state === "ok" && view === "settings" && <SettingsWorkspace options={options} onOptionsChange={setOptions} announce={announce} />}
+        {health.state === "ok" && view === "settings" && <SettingsWorkspace options={options} onOptionsChange={setOptions} announce={announce} companionShown={companionShown} onShowCompanion={showCompanion} />}
       </main>
       <div className="sr-only" role="status" aria-live="polite">{message}</div>
     </div>
