@@ -1337,7 +1337,7 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       const bend = Math.max(0, ...run.seen.map((p) => Math.abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))));
       check("with reduced motion the owl makes a short straight glide", viewport,
         atAgent?.ok && run.frames >= 3 && run.time < 450 && bend < 3 && run.opaque && run.same && run.rows.every((row) => row.phase !== "flight"),
-        `${flightSummary(run)}, ${bend.toFixed(1)}px off the line`);
+        `${flightSummary(run)}, ${bend.toFixed(1)}px off the line, phases ${[...new Set(run.rows.map((row) => row.phase))].join("/")}, same ${run.same}, opaque ${run.opaque}, ${JSON.stringify(atAgent)}`);
     } finally {
       await context.close();
     }
