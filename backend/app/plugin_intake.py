@@ -6,6 +6,7 @@ separate reviewed executor and per-call policy gate are required for activation.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -181,6 +182,59 @@ def _check_frozen(cfg: Settings, row: dict[str, Any]) -> dict[str, Any]:
 def list_plugins(cfg: Settings) -> dict[str, Any]:
     plugins = [_check_frozen(cfg, row) for row in _read_registry(cfg)]
     return {"status": "PLUGIN_CATALOG_OK", "plugins": plugins, "count": len(plugins), "active_count": 0}
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def read_plugin_text(plugin_id: str, cfg: Settings, *, max_chars: int = 6000) -> dict[str, Any]:
+    """The reference and prompt-template text of the newest staged version of a plugin.
+
+    Nothing is executed or extracted: the frozen archive is read once, its digest is checked
+    against the registry, and every member read is checked against the staged member manifest.
+    """
+    rows = [row for row in _read_registry(cfg) if row["plugin_id"] == plugin_id]
+    if not rows:
+        raise PluginIntakeError("ERROR_PLUGIN_NOT_FOUND", plugin_id)
+    row = max(rows, key=lambda item: _version_key(item["version"]))
+    expected = row["archive_sha256"]
+    path = _archive_root(cfg) / f"{expected}.zip"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise PluginIntakeError("ERROR_PLUGIN_ARCHIVE_CORRUPT", plugin_id) from exc
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise PluginIntakeError("ERROR_PLUGIN_ARCHIVE_CORRUPT", plugin_id)
+        data = handle.read(MAX_PACKAGE_BYTES + 1)
+    if len(data) > MAX_PACKAGE_BYTES or hashlib.sha256(data).hexdigest() != expected:
+        raise PluginIntakeError("ERROR_PLUGIN_ARCHIVE_CORRUPT", plugin_id)
+    manifest = {item["path"]: item.get("sha256") for item in row["member_manifest"]}
+    texts: list[str] = []
+    budget = max_chars
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for entry in row.get("contributions") or []:
+                if entry.get("kind") not in {"reference", "prompt_template"} or budget <= 0:
+                    continue
+                raw = read_member_limited(archive, entry["path"], LIMITS.max_member_bytes)
+                if hashlib.sha256(raw).hexdigest() != manifest.get(entry["path"]):
+                    raise PluginIntakeError("ERROR_PLUGIN_ARCHIVE_CORRUPT", entry["path"])
+                text = raw.decode("utf-8", errors="replace").strip()
+                if text:
+                    texts.append(text[:budget])
+                    budget -= len(texts[-1])
+    except _ARCHIVE_READ_ERRORS as exc:
+        raise PluginIntakeError("ERROR_PLUGIN_ARCHIVE_UNSAFE", type(exc).__name__) from exc
+    return {
+        "status": "PLUGIN_TEXT_OK",
+        "plugin_id": plugin_id,
+        "version": row["version"],
+        "name": row.get("name"),
+        "text": "\n\n".join(texts),
+    }
 
 
 def stage_plugin(package: bytes, *, cfg: Settings, staged_by: str = "operator", expected_sha256: str | None = None) -> dict[str, Any]:

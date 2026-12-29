@@ -1,3 +1,5 @@
+import { linesCarryShorthand } from "./composerShorthand.js";
+
 // Deterministic, model-free next-vector suggestions. This module never executes a tool.
 // Labels are UI guidance; full prompts are shown before the explicit Start action.
 
@@ -93,7 +95,8 @@ export function proposedVector(proposal) {
   if (!suggestion.prompt.includes(text)) return null;
   // Split where the service does (Python's str.splitlines) before looking for a line it would read as a command.
   const lines = suggestion.prompt.split(/\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/);
-  if (lines.some((line) => line.trimStart().startsWith("/"))) return null;
+  // …or as an ALL-CAPS directive (RUN AUTO) or an @plugin mention: a model may not choose those for the person.
+  if (linesCarryShorthand(lines)) return null;
   const reasons = Array.isArray(proposal.review?.reasons) ? proposal.review.reasons.filter((reason) => typeof reason === "string") : [];
   const source = proposal.source && typeof proposal.source === "object" ? proposal.source : {};
   const counts = {};

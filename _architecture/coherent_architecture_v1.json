@@ -216,6 +216,7 @@
       "canonical_surface": "backend/app/tools.py:request_tool_call",
       "implementation_refs": [
         "backend/app/tools.py",
+        "backend/app/skill_runtime.py",
         "backend/app/mcp_servers.py",
         "backend/app/mcp_client.py"
       ],
@@ -225,6 +226,7 @@
         "PROVENANCE"
       ],
       "tool_registry_bridges": [
+        "skill.run",
         "agent.delegate",
         "mcp.call"
       ],

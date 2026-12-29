@@ -17,6 +17,7 @@ from ..work_runs import (
     RunError,
     astream_run_events,
     available_modes,
+    chat_palette,
     edit_queued_run,
     get_run,
     list_run_events,
@@ -38,6 +39,10 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     @app.get("/work-runs/modes")
     def work_run_modes() -> dict:
         return available_modes()
+
+    @app.get("/work-runs/palette")
+    def work_run_palette(_auth: dict = Depends(require_auth)) -> dict:
+        return chat_palette(cfg)
 
     @app.post("/conversations/{conversation_id}/messages")
     def post_message(conversation_id: str, req: MessageRequest, _auth: dict = Depends(require_auth)) -> dict:
