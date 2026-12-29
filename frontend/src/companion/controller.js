@@ -111,11 +111,13 @@ function mountSprite(){
    const feed=root.querySelector(".feed"),clip=feed?.getBoundingClientRect()
    boxes={outside:[],inside:[],clip}
    for(const el of root.querySelectorAll(obstacles)){
-    if(getComputedStyle(el).visibility==="hidden"||el.closest("[hidden],[aria-hidden=true]"))continue;
+    if(getComputedStyle(el).visibility==="hidden"||el.closest("[hidden],[aria-hidden=true],[inert]"))continue;
     if(feed?.contains(el)&&clip.height&&!el.matches('[role=menu],[role=dialog]'))boxes.inside.push(el)
     else{
-     const b=el.getBoundingClientRect()
-     if(b.width&&b.height&&b.bottom>0&&b.top<innerHeight)boxes.outside.push(b)
+     // Only the part its scroll area shows: a control scrolled under the top bar is not in the way there.
+     const r=el.getBoundingClientRect(),c=el.parentElement?.closest(".workspace,.conversation-list")?.getBoundingClientRect()
+     const b=c?{left:r.left,right:r.right,top:Math.max(r.top,c.top),bottom:Math.min(r.bottom,c.bottom)}:r
+     if(r.width&&r.height&&b.bottom>b.top&&b.bottom>0&&b.top<innerHeight)boxes.outside.push(b)
     }
    }
   }
@@ -156,7 +158,9 @@ function mountSprite(){
  const smooth=t=>t*t*t*(10+t*(-15+6*t))
  const unit=t=>Math.max(0,Math.min(1,t))
  const transform=([x,y])=>"translate3d("+x+"px,"+y+"px,0)"
- function trajectory({from:a,to:b,d,fly},t){
+ function trajectory({from:a,to:b,d,fly,glide},t){
+  // Reduced motion and Do not disturb: a short straight glide. No arc, no wings, and no jump either.
+  if(glide){const k=smooth(unit(t));return clamp([a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k])}
   const u=unit((t-.055)/.855),k=smooth(u)
   const arc=Math.min(fly?96:12,d*.18,Math.min(a[1],b[1]))*4*k*(1-k)
   const settle=t<.055?1.8*Math.sin(Math.PI*t/.055)**2:t>.91?2*Math.sin(Math.PI*(t-.91)/.09)**2:0
@@ -173,11 +177,11 @@ function mountSprite(){
   }
   stopMotion();clearReaction()
   const d=pos?Math.hypot(to[0]-pos[0],to[1]-pos[1]):0
-  if(!pos||reduce.matches||pref.quiet||d<2)pos=to
+  if(!pos||d<2)pos=to
   else{
-   const fly=route||d>110||Math.abs(to[1]-pos[1])>22
-   const duration=fly?Math.min(1450,525+.77*d):260+d*1.9
-   trip={from:pos,to,start:performance.now(),fly,d,duration};pet.dataset.lastFlightFrom=JSON.stringify(pos);pet.dataset.lastFlightTo=JSON.stringify(to);pet.dataset.lastFlightRoute=routeId||"";
+   const glide=reduce.matches||pref.quiet,fly=!glide&&(route||d>110||Math.abs(to[1]-pos[1])>22)
+   const duration=glide?240:fly?Math.min(1450,525+.77*d):260+d*1.9
+   trip={from:pos,to,start:performance.now(),fly,glide,d,duration};pet.dataset.lastFlightFrom=JSON.stringify(pos);pet.dataset.lastFlightTo=JSON.stringify(to);pet.dataset.lastFlightRoute=routeId||"";
    if(pet.animate){
     const n=Math.ceil(duration/12)
     const keys=Array.from({length:n+1},(_,i)=>({transform:transform(trajectory(trip,i/n))}))
@@ -204,11 +208,12 @@ function mountSprite(){
   let phase="rest",pose="refNeutral",lift=0,tilt=0,sway=0,delay=0;
   if(reaction?.long&&(still||!["idle","joy"].includes(mood)))reaction=null
   const elapsed=animation?.currentTime??(trip?now-trip.start:0)
-  if(trip&&(still||animation?.playState==="finished"||elapsed>=trip.duration)){pos=trip.to;stopMotion()}
+  if(trip&&(still&&!trip.glide||animation?.playState==="finished"||elapsed>=trip.duration)){pos=trip.to;stopMotion()}
   if(trip){
    const {from:a,to:b,fly,duration}=trip,t=unit(elapsed/duration),right=b[0]>a[0]
    const u=unit((t-.055)/.855)
-   if(t<.055){phase="anticipate";pose="refSide"}
+   if(trip.glide)phase="glide"
+   else if(t<.055){phase="anticipate";pose="refSide"}
    else if(t>=.91){phase="land";pose=t<.95?"refWings":"refNeutral"}
    else if(fly){
     phase="flight";tilt=(right?1:-1)*5*Math.sin(Math.PI*u)
@@ -340,7 +345,7 @@ function mountSprite(){
   const first=!routeId;
   if(route){clearReaction();close();clearTimeout(hold);press=null;dragStart=null;activeManual=null}
   anchor=next;perch=next.dataset.perch;routeId=nextRoute;pet.dataset.workspace=routeId;
-  page=nextRoute==="chat"?"chat":"home";dimensions();
+  page=nextRoute==="home"?"home":"chat";dimensions();
   const state=confirmedWorking?"working":pref.quiet?"idle":next.dataset.mood||"idle";
   const changed=state!==mood;
   if(changed){mood=state;if(reaction&&!["idle","joy"].includes(mood))clearReaction();since=performance.now();activity=since;wake=-Infinity}
