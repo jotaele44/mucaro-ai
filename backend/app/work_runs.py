@@ -568,8 +568,10 @@ def submit_message(
             if active is not None:
                 raise RunError("ERROR_RUN_CONFLICTING_ACTIVE", str(active["run_id"]))
         if after_run_id:
+            # A message cancelled before it started never shows in the chat, so it does not move the chat on.
             newest = conn.execute(
-                "SELECT run_id FROM work_runs WHERE conversation_id = ? ORDER BY queue_seq DESC LIMIT 1", (conversation_id,)
+                "SELECT run_id FROM work_runs WHERE conversation_id = ? AND state != 'CANCELLED' ORDER BY queue_seq DESC LIMIT 1",
+                (conversation_id,),
             ).fetchone()
             if newest is None or newest["run_id"] != after_run_id:
                 raise RunError("ERROR_NEXT_VECTOR_STALE", "The chat has moved on since this next vector was offered.")

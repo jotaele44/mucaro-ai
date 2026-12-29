@@ -8,6 +8,8 @@ mechanism. They are not evidence that a live model writes the block (VIDEO_VECTO
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -455,6 +457,19 @@ def test_a_vector_does_not_start_while_the_chat_is_busy(cfg, conversation, propo
     run, proposal = proposed
     submit_message(conversation, "/status", cfg=cfg)  # parks on its approval
     _refused("ERROR_RUN_CONFLICTING_ACTIVE", conversation, run, proposal, cfg)
+
+
+def test_a_cancelled_queued_message_does_not_block_the_shown_vector(cfg, conversation, proposed):
+    # The chat hides a message cancelled before it started, so the vector above it is still the one on screen.
+    run, proposal = proposed
+    parked = submit_message(conversation, "/status", cfg=cfg)["run"]
+    queued = submit_message(conversation, "Never sent", cfg=cfg)["run"]
+    stop_run(queued["run_id"], cfg=cfg)
+    stop_run(parked["run_id"], cfg=cfg)
+    _refused("ERROR_NEXT_VECTOR_STALE", conversation, run, proposal, cfg)  # the parked run did start
+    with sqlite3.connect(cfg.sqlite_path) as conn:
+        conn.execute("DELETE FROM work_runs WHERE run_id = ?", (parked["run_id"],))
+    assert _start(conversation, run, proposal, cfg)["run"]["vector_ref"]["source_run_id"] == run["run_id"]
 
 
 def test_a_stored_record_that_breaks_the_contract_is_not_started(cfg, conversation, proposed, monkeypatch):

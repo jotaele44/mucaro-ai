@@ -30,7 +30,7 @@ Canonical submit: a proposed vector or alternative goes through `api.startNextVe
 
 ## Starting by reference
 - The request names `run_id`, `vector_sha256`, `choice` and an idempotency key. It has no prompt field, and extra fields are refused.
-- The service reads the prompt from the stored event and validates that record again. It refuses another chat's run, an unfinished run, a different hash, a choice the record does not have, a chat with an active or queued run, and a run that is no longer the newest in its chat.
+- The service reads the prompt from the stored event and validates that record again. It refuses another chat's run, an unfinished run, a different hash, a choice the record does not have, a chat with an active or queued run, and a run that is no longer the newest in its chat (messages cancelled before they started do not count).
 - The new run stores the full prompt and a `vector_ref`: source run, vector id, hash, label and choice. A retry keeps it; editing the queued message drops it.
 - It approves nothing. Tool calls the run proposes still need their own approval (execution-entry case N14).
 
