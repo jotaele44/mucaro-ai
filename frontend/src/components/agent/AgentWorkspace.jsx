@@ -80,7 +80,7 @@ export function AgentWorkspace({ options, announce, reconnect = 0, appPulse = ""
       <header className="workspace-header agent-header">
         <div className="agent-title-row">
           <h1 id="agent-title">Mucarito Agent</h1>
-          {/* Where the companion lands on this page. Reserved and empty until the companion layer is mounted. */}
+          {/* Where Mucarito lands on this page (see CompanionAnchor.jsx). */}
           <span className="companion-perch" data-companion-perch="agent" aria-hidden="true" />
           {overview && (
             <span className={`status-chip agent-state agent-state-${overview.agent_state.toLowerCase()}`} data-testid="agent-state">

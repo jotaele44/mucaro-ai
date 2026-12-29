@@ -90,10 +90,10 @@ function OpacityPopover({ sidebar }) {
   );
 }
 
-// The glass sidebar: who this is (Múcaro AI), the two things a person starts from (a new chat, the agent), the
+// The glass sidebar: who this is (Múcaro AI, which also opens Home), the two things a person starts from (a new chat, the agent), the
 // chats, and everything else behind one "Workspaces" group so the list stays about conversations.
 export function Sidebar({
-  id, sidebar, locked, workspaces, view, onSelectWorkspace, onOpenAgent, agentBadge,
+  id, sidebar, locked, workspaces, view, onSelectWorkspace, onOpenAgent, onOpenHome, groupRequest, agentBadge,
   filter, onFilter, conversations, totalConversations, activeId, seen, threadMarker, onOpenConversation, onNewChat,
 }) {
   const filterRef = useRef(null);
@@ -103,15 +103,22 @@ export function Sidebar({
   // workspaces is on screen, so the current page is never hidden from the navigation.
   const [groupOpen, setGroupOpen] = useState(() => readFlag("mucaro.workspacesOpen"));
   const expanded = groupOpen || inGroup;
+  const groupRef = useRef(null);
+  useEffect(() => {
+    if (!groupRequest) return;
+    setGroupOpen(true);
+    groupRef.current?.focus({ preventScroll: true });
+  }, [groupRequest]);
   const toggleGroup = () => {
     const next = !expanded;
     setGroupOpen(next);
     writeFlag("mucaro.workspacesOpen", next);
   };
   return (
+    // mucaro-workspace-directory tells the companion that this panel covers the page without being a new page.
     <nav
       id={id}
-      className="sidebar"
+      className="sidebar mucaro-workspace-directory"
       aria-label="Primary"
       data-open={sidebar.open}
       data-instant={sidebar.instant ? "true" : undefined}
@@ -120,9 +127,11 @@ export function Sidebar({
     >
       <div className="sidebar-top">
         <div className="brand">
-          <img className="brand-mark" src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width="32" height="32" />
-          <span className="brand-name">Múcaro AI</span>
-          {/* Where the companion perches on the Chat page. Reserved and empty until the companion layer is mounted. */}
+          <button type="button" className="brand-home" aria-label="Múcaro AI, Home" aria-current={view === "home" ? "page" : undefined} onClick={onOpenHome}>
+            <img className="brand-mark" src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width="32" height="32" />
+            <span className="brand-name">Múcaro AI</span>
+          </button>
+          {/* Where Mucarito perches while the sidebar is shown (see CompanionAnchor.jsx). */}
           <span className="companion-perch" data-companion-perch="chat" aria-hidden="true" />
         </div>
         <button type="button" ref={sidebar.closeRef} className="icon-button sidebar-close" aria-label="Close navigation" aria-controls={id} onClick={() => sidebar.setOpen(false)}>
@@ -150,7 +159,7 @@ export function Sidebar({
         </li>
       </ul>
       <div className="workspace-group">
-        <button type="button" className="sidebar-heading sidebar-disclosure" aria-expanded={expanded} aria-controls={groupId} onClick={toggleGroup}>
+        <button type="button" ref={groupRef} className="sidebar-heading sidebar-disclosure" aria-expanded={expanded} aria-controls={groupId} onClick={toggleGroup}>
           <Icon name="chevron" size={16} />
           Workspaces
         </button>

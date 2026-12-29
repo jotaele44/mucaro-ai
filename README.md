@@ -171,6 +171,11 @@ and one set of permissions. Pause takes effect after the step in flight. Retry s
 again as a new task, and every action asks for approval again. An action is shown as verified only
 when the tamper-evident audit record confirms it ran. Tasks advance only while Mucaro is running.
 
+**Mucarito and Home.** Mucarito, the owl, perches beside the Múcaro AI brand and flies to the
+Mucarito Agent header when you open that page. Click it for a greeting; Shift+F10 on it opens its
+menu. **Hide companion** there hides it, and **Settings → Show Mucarito** brings it back. The brand
+itself is the button that opens Home. The app still starts in Chat.
+
 **Scheduled tasks.** In **Mucarito Agent → Automations**, a schedule sends a message to its own
 chat every N minutes (15 or more), daily at a time, or weekly on a day, in this computer's local
 time, with the mode and default model you choose. Nothing is approved for you: a run that needs a

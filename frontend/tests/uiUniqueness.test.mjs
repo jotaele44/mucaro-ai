@@ -65,5 +65,7 @@ test("the brand and the companion perches are defined once", () => {
   assert.deepEqual(where(/className="brand-name"/), [path.join("components", "Sidebar.jsx")]);
   assert.equal(count(/data-companion-perch="chat"/), 1, "chat perch");
   assert.equal(count(/data-companion-perch="agent"/), 1, "agent perch");
+  assert.equal(count(/data-companion-perch="bar"/), 1, "top bar perch");
+  assert.equal(count(/data-mucaro-baby=/), 1, "one anchor for the one companion");
   assert.equal(count(/\{\s*id:\s*"chat"/), 0, "Chat is reached from New chat and the chat list, not a third entry");
 });

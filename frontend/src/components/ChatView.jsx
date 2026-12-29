@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, streamRunEvents } from "../api.js";
 import { copyFailureMessage, copyText } from "../clipboard.js";
-import { ACTIVE_STATES, deriveRun, transcriptText } from "../feed.js";
+import { ACTIVE_STATES, deriveRun, queueAwaitingStart, queueRecheckDelay, transcriptText } from "../feed.js";
 import { Composer } from "./Composer.jsx";
 import { ConfirmSheet } from "./ConfirmSheet.jsx";
 import { EvidencePanel } from "./EvidencePanel.jsx";
@@ -13,9 +13,12 @@ import { RepoSetup, repoLabel } from "./RepoSetup.jsx";
 import { RunBlock } from "./RunBlock.jsx";
 import { Sheet } from "./Sheet.jsx";
 import { isDeviceOnline } from "../online.js";
+import { chatMood } from "../companionPerch.js";
+import { responseWorking } from "../companion/response-work.mjs";
 
 // A stream route that keeps failing is retried with backoff, then paused until the user (or a reconnect) resumes it.
 const MAX_STREAM_RETRIES = 10;
+const RESULT_MOOD_MS = 2200;
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 
 function ConversationMenu({ conversation, onRename, onDelete, announce }) {
@@ -87,7 +90,7 @@ function ConversationMenu({ conversation, onRename, onDelete, announce }) {
   );
 }
 
-export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenAgent, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory }) {
+export function ChatView({ reconnect = 0, conversationId, onConversationCreated, onConversationsChanged, onOpenAgent, announce, modes, defaultOptions, onDefaultModelChange, onOpenMemory, onCompanionMood }) {
   const [conversation, setConversation] = useState(null);
   // The model for a chat that has not started yet; it becomes the conversation's model on the first message.
   const [draftModel, setDraftModel] = useState(() => modelOf(defaultOptions));
@@ -107,6 +110,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
   const streams = useRef(new Map());
   const failures = useRef(new Map()); // runId -> consecutive stream failures
   const retryTimers = useRef(new Map());
+  const queueCheck = useRef({ timer: null, attempt: 0 }); // re-reads while a queued message waits to be started
   const handledReconnect = useRef(reconnect);
   const caughtUp = useRef(new Set());
   const refreshRef = useRef(null);
@@ -120,6 +124,8 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
     streams.current.clear();
     for (const timer of retryTimers.current.values()) clearTimeout(timer);
     retryTimers.current.clear();
+    clearTimeout(queueCheck.current.timer);
+    queueCheck.current = { timer: null, attempt: 0 };
     failures.current.clear();
     setPaused(false);
   }, []);
@@ -205,6 +211,18 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
         follow(payload.run.run_id, lastSeq);
       }
     }
+    // The run before a queued message has ended and the service has not started the message yet: read again
+    // shortly, or the chat would sit on the finished run with nothing left to tell it the next one began.
+    clearTimeout(queueCheck.current.timer);
+    const delay = queueAwaitingStart(runList.runs) ? queueRecheckDelay(queueCheck.current.attempt) : null;
+    if (delay == null) {
+      queueCheck.current = { timer: null, attempt: 0 };
+    } else {
+      queueCheck.current = {
+        attempt: queueCheck.current.attempt + 1,
+        timer: setTimeout(() => refreshRef.current?.().catch(() => {}), delay),
+      };
+    }
     onConversationsChanged();
   }, [conversationId, follow, onConversationsChanged]);
   refreshRef.current = refresh;
@@ -271,6 +289,31 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
     else if (lastStatus === "COMPLETED") announce("Answer complete.");
     else if (lastStatus === "FAILED") announce("The turn failed.");
   }, [lastStatus, announce]);
+
+  // Mucarito shows what the service confirms: typing only while a run is live, then the result for a moment.
+  const working = responseWorking(runs.get(activeRun?.runId), conversationId, { paused, error });
+  const [ended, setEnded] = useState(null);
+  const lastRun = useRef(null);
+  const activeRunId = activeRun?.runId;
+  useEffect(() => {
+    const before = lastRun.current;
+    lastRun.current = { conversationId, runId: activeRunId };
+    if (!before?.runId || activeRunId || before.conversationId !== conversationId) return;
+    const state = views.find((view) => view.runId === before.runId)?.state;
+    if (state === "COMPLETED" || state === "FAILED") setEnded({ conversationId, mood: state === "COMPLETED" ? "joy" : "failed" });
+  }, [activeRunId, conversationId, views]);
+  useEffect(() => {
+    if (!ended) return undefined;
+    const timer = window.setTimeout(() => setEnded(null), RESULT_MOOD_MS);
+    return () => window.clearTimeout(timer);
+  }, [ended]);
+  const mood = chatMood({
+    error, working, runState: activeRun?.state, waiting: loading || queued.length > 0,
+    ended: ended?.conversationId === conversationId ? ended.mood : null,
+  });
+  useEffect(() => {
+    onCompanionMood?.(mood);
+  }, [mood, onCompanionMood]);
 
   function onScroll() {
     const node = feedRef.current;
@@ -399,7 +442,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
 
   const empty = !loading && !views.length && !legacyTurns.length && !entryContext?.entry;
   return (
-    <section className="chat" aria-label="Conversation">
+    <section className="chat" aria-label="Conversation" data-response-working={working ? "true" : "false"}>
       <header className="chat-header">
         <div className="chat-title">
           <h1>{conversation?.title || "New conversation"}</h1>

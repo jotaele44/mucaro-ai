@@ -398,7 +398,24 @@ textarea {
   gap: 10px;
   font-weight: 650;
   font-size: 17px;
-  padding: 4px 6px;
+  padding: 0 6px;
+}
+
+/* The brand is the way Home, in the sidebar and in the top bar. */
+.brand-home,
+.brand-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
 }
 
 /* The brand mark is the project's own owl badge, shown as drawn. */
@@ -413,14 +430,24 @@ textarea {
   white-space: nowrap;
 }
 
-/* The companion's perch: a reserved, empty box beside the brand and in the Agent header. It takes no pointer
-   events and holds its size, so mounting the companion later moves nothing. */
+/* Mucarito's perches, beside the brand and in the Agent header. A perch is as wide as the owl's 52.8px box, so the
+   owl never lies over a control; the owl stands on the lower edge and rises above it, so the row stays low. */
 .companion-perch {
   display: inline-block;
   flex: none;
-  width: 28px;
+  width: 54px;
   height: 28px;
   pointer-events: none;
+}
+
+/* The one element the companion follows (CompanionAnchor.jsx); it lies over the perch in use. */
+.companion-anchor {
+  position: fixed;
+  pointer-events: none;
+}
+
+.companion-anchor[hidden] {
+  display: none;
 }
 
 .workspace-nav,
@@ -1558,10 +1585,6 @@ details summary {
     padding: calc(6px + env(safe-area-inset-top)) 12px 6px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
-  }
-
-  .brand-inline {
-    font-weight: 650;
   }
 
   .chat-header {
