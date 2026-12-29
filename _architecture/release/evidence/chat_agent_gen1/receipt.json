@@ -540,9 +540,9 @@
     "gate": {
       "requested": "VERIFIED_ISOLATED_SUCCESSOR",
       "reached": "ISOLATED_SUCCESSOR_VERIFIED_EXCEPT_NATIVE_WINDOW",
-      "merged": false,
+      "merged": true,
       "production_promotion": "WITHHELD_PENDING_SEPARATE_AUTHORIZATION",
-      "reason": "The companion passes every check written for it in both engines. The packaged macOS app has not been built from this source, and two rendered checks that already fail on the base commit fail on this Mac."
+      "reason": "The companion passes every check written for it in both engines, and the packaged macOS app builds, opens its window and passes its end-to-end check. Nobody has yet watched the owl in the native window."
     },
     "deliverable_7": {
       "name": "Mucarito transition (Chat perch, Agent position, continuous flight), and Home",
@@ -554,7 +554,7 @@
       "base_branch": "claude/dreamy-pascal-ya37xa (pull request 434)",
       "source_head_sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
       "source_tree_sha": "85a227b96c2801efcbed676d4c7a2ed8af7f5989",
-      "note": "Commits after source_head_sha change only this file and README.md.",
+      "note": "Commits after source_head_sha change only this file, README.md and scripts/certify_release.py. The frontend and backend are the same.",
       "commits": [
         {
           "sha": "177863d141d72d10e3530c921c03aa8a1d689b2e",
@@ -792,19 +792,46 @@
       },
       "json_validation": "JSON_OK checked=50",
       "flagpole_inventory": "FLAGPOLE_INVENTORY_OK",
-      "desktop_package_self_test": "DESKTOP_PACKAGE_READY"
+      "desktop_package_self_test": "DESKTOP_PACKAGE_READY",
+      "macos_app": {
+        "where": "GitHub Actions, macos-15 (Apple Silicon), started by hand on the branch",
+        "run": "https://github.com/jotaele44/mucaro-ai/actions/runs/52613725906",
+        "head_sha": "63a570f8abc9f10823800f53faca21881825ab93",
+        "build": "MACOS_APP_BUILD_OK",
+        "end_to_end": "MACOS_APP_E2E_PASS",
+        "blocking_checks": [],
+        "covers": "Install from the zip, open through LaunchServices, native window shown, chat, export and restart. It does not exercise the owl.",
+        "artifacts": [
+          {
+            "name": "macos-app-evidence-63a570f8abc9f10823800f53faca21881825ab93",
+            "sha256": "b5bcc700f918cef9035f8747a40bbb1bdbd57d3e715efad884da78fe159d1834"
+          },
+          {
+            "name": "mucaro-ai-macos-arm64-63a570f8abc9f10823800f53faca21881825ab93",
+            "sha256": "615f6036e89a8fa4c3f013577fa0fe54a6a4ed9c25b71ccb45ed9515127991e7"
+          }
+        ]
+      },
+      "pull_request_ci": {
+        "head_sha": "63a570f8abc9f10823800f53faca21881825ab93",
+        "rendered_qa_chromium": "pass",
+        "rendered_qa_webkit": "pass",
+        "execution_entry": "pass",
+        "one_click_linux_and_windows": "pass",
+        "validate": "FAIL: large_file_scan frontend/src/companion/mucaro-atlas.png:2447286. Every other release gate passed, with 2565 backend tests passed and 1 skipped. Fixed after this run by an exception for that one path, capped at 2500000 bytes, because the atlas must stay byte for byte. The scan passes locally with it."
+      }
     },
     "failures_shared_with_the_base_commit": [
       "Paused event stream (M3b), both engines: fails in every full run on this Mac, on the base commit too, and passes when its scenario runs alone. Cause not proven.",
-      "WebKit select height 23px at iPhone width: same on the base commit; macOS WebKit draws native selects. The Linux CI run of pull request 432 passed this check."
+      "WebKit select height 23px at iPhone width: same on the base commit; macOS WebKit draws native selects. The Linux CI run of pull request 432 passed this check.",
+      "Both rendered failures are local to this Mac: the same checks pass in the pull request's Linux CI."
     ],
     "defects_found_and_fixed_during_validation": [
       "Controls scrolled out of sight under the top bar pushed the owl off its perch.",
       "WebKit showed the owl back at its old perch for a moment when a flight ended."
     ],
     "not_verified": [
-      "The packaged macOS app from this source: the build needs Apple Silicon and this Mac is Intel. The macos-app workflow can build it.",
-      "A person looking at the native window.",
+      "The owl in the native macOS window: the app's end-to-end check opens the window but does not exercise the owl, and no person has looked at it.",
       "A physical iPhone: its width is emulated in desktop engines.",
       "The single-key and arrow controls of the owl, sleep and wake, and long idle behaviour in this shell: the original unit tests pass, with no rendered check.",
       "With reduced motion, Home and Chat change without a flight between the large and small owl, as in the original."
@@ -879,7 +906,56 @@
         "path": "qa/rendered/rendered_qa.mjs",
         "change": "M",
         "sha256": "90a8b164a31e21dc2fccd35801dfaf0b002586f5ef54bbe3b9aff383e797f6d7"
+      },
+      {
+        "path": "README.md",
+        "change": "M",
+        "sha256": "2de983f9a5de09c370589dda14b5c671f5e42feb13a16f6e739088ce828a25e6"
+      },
+      {
+        "path": "scripts/certify_release.py",
+        "change": "M",
+        "sha256": "0b147dfb8f90b1c48d31a81e8d355ce840ab54338faedca5ff6669734b8d878e"
       }
-    ]
+    ],
+    "merge": {
+      "pull_request": "https://github.com/jotaele44/mucaro-ai/pull/436",
+      "merged_by": "the owner",
+      "merged_at": "2026-12-29T21:07:09Z",
+      "merge_commit": "a914b70be99ace22b7addd07cf4649f3b21814e4",
+      "note": "The commits were rebased when they were merged, so their ids on main differ from those in build_lineage. The frontend, qa and docs on main are identical to the tested ones.",
+      "commits_on_main": [
+        {
+          "tested_sha": "177863d141d72d10e3530c921c03aa8a1d689b2e",
+          "main_sha": "e5ddbd4be84bfd7c9d7eaebe350589884b642113"
+        },
+        {
+          "tested_sha": "ff337ae7cbe50b1a1c17dfa1636067f07a4c0529",
+          "main_sha": "14272fd2b90fb7dc594fa4a3284c3ac8ce053722"
+        },
+        {
+          "tested_sha": "e4deb3f8f15055e37b493bc2d77619f69aa49a06",
+          "main_sha": "0b4aaed1243c62d4b4248927f4892b86a5fd9afa"
+        },
+        {
+          "tested_sha": "1b8eab455e4b9061d92762f69261fb7ecd7c75f3",
+          "main_sha": "0c907bab7dd118e08d90050440cb2e8ee4911fdf"
+        },
+        {
+          "tested_sha": "cd786325bf08beed799435aca3ea17a7880a139e",
+          "main_sha": "2fa9f3b01126ea08863739b2cf9ace924076e976"
+        },
+        {
+          "tested_sha": "d656b86caac76bcd170bbb161e85bd55938b83e9",
+          "main_sha": "54b418ee95598e647158cd53089a6bae0749070e"
+        },
+        {
+          "tested_sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
+          "main_sha": "f983f887c50c9843fb8056c2701a71641cdd059a"
+        }
+      ],
+      "macos_app_on_main": "https://github.com/jotaele44/mucaro-ai/actions/runs/52613967076 (success)",
+      "follow_up": "The large_file_scan exception for the sprite atlas was not in the merge; it lands separately with this entry."
+    }
   }
 }
