@@ -533,5 +533,353 @@
       "The macOS app build was not re-run after cd35e27.",
       "CI counts at the fix are read from check conclusions, not from the artifact receipts."
     ]
+  },
+  "companion_successor": {
+    "created_utc": "2026-12-29T20:48:24Z",
+    "supersedes": "Deliverable 7 (BLOCKED) and the first two not_verified entries above, which stay as they were recorded for pull request 432.",
+    "gate": {
+      "requested": "VERIFIED_ISOLATED_SUCCESSOR",
+      "reached": "ISOLATED_SUCCESSOR_VERIFIED_EXCEPT_NATIVE_WINDOW",
+      "merged": false,
+      "production_promotion": "WITHHELD_PENDING_SEPARATE_AUTHORIZATION",
+      "reason": "The companion passes every check written for it in both engines. The packaged macOS app has not been built from this source, and two rendered checks that already fail on the base commit fail on this Mac."
+    },
+    "deliverable_7": {
+      "name": "Mucarito transition (Chat perch, Agent position, continuous flight), and Home",
+      "status": "DELIVERED_IN_BROWSER_ENGINES"
+    },
+    "build_lineage": {
+      "branch": "droplet/mucarito-companion-gen1",
+      "base_sha": "759d029aa66881e44f2aafbbd60344f04b32eb73",
+      "base_branch": "claude/dreamy-pascal-ya37xa (pull request 434)",
+      "source_head_sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
+      "source_tree_sha": "85a227b96c2801efcbed676d4c7a2ed8af7f5989",
+      "note": "Commits after source_head_sha change only this file and README.md.",
+      "commits": [
+        {
+          "sha": "177863d141d72d10e3530c921c03aa8a1d689b2e",
+          "subject": "companion: import the original Mucarito sources, unmodified"
+        },
+        {
+          "sha": "ff337ae7cbe50b1a1c17dfa1636067f07a4c0529",
+          "subject": "companion: perch Mucarito beside the brand and on the Agent page"
+        },
+        {
+          "sha": "e4deb3f8f15055e37b493bc2d77619f69aa49a06",
+          "subject": "companion: bring Home back, with its flight to and from Chat"
+        },
+        {
+          "sha": "1b8eab455e4b9061d92762f69261fb7ecd7c75f3",
+          "subject": "companion: one size outside Home, a glide for reduced motion"
+        },
+        {
+          "sha": "cd786325bf08beed799435aca3ea17a7880a139e",
+          "subject": "qa: measure where Mucarito rests and how it flies"
+        },
+        {
+          "sha": "d656b86caac76bcd170bbb161e85bd55938b83e9",
+          "subject": "companion: keep the owl's own transform in step with its flight"
+        },
+        {
+          "sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
+          "subject": "qa, docs: report the glide in full; describe the owl, Home and reduced motion"
+        }
+      ]
+    },
+    "companion_source": {
+      "origin": "local repository of the owner, branch droplet/integration",
+      "commit": "ad02c41b0bea50cc09fe2df9aad0f9a839cabd6c",
+      "import_commit": "177863d141d72d10e3530c921c03aa8a1d689b2e",
+      "verified": "All 20 git blobs of the import commit equal the source commit's. sha256_now is given only where a later commit here edited the file.",
+      "files": [
+        {
+          "path": "frontend/src/companion/FirstChatFlight.jsx",
+          "source_sha256": "d053b91c69e8aec6e7043e5babdcff3b43018bd22f53cacf771a3bd67a1e21ca"
+        },
+        {
+          "path": "frontend/src/companion/MucaroHome.jsx",
+          "source_sha256": "a92ba141b9fd8965053983beef0013ed970e58cc8895d9de929a78bb9ce2a92e",
+          "sha256_now": "ee58a3cba82b78f25dfeb16dd92e09373f73699c84d8e2900f393582486e22ae"
+        },
+        {
+          "path": "frontend/src/companion/MucaroStage.jsx",
+          "source_sha256": "bc9a82fe50112ff6909d6a6bd6f6ae652d04be8a586b6216c4143db52dbfc6f9"
+        },
+        {
+          "path": "frontend/src/companion/controller.js",
+          "source_sha256": "247b4fd791d30a90905cf9549d0510ac428076899081dd7d78cf17e7af9a9d67",
+          "sha256_now": "b58d9b8c0e4d634495d7e77670af50835695c74fecf446c029da2680dbb99717"
+        },
+        {
+          "path": "frontend/src/companion/dock-magnet.mjs",
+          "source_sha256": "5fea047167e6b8edf16ed5add1b7eea545750e0aca30637487a0ca709d7198c9"
+        },
+        {
+          "path": "frontend/src/companion/home-fort-perch.mjs",
+          "source_sha256": "26c1d791fe08f3a34cd3715c82425f6f6e519982c093bfe1faa55d9bb8c62cc5"
+        },
+        {
+          "path": "frontend/src/companion/mucarito-interaction.mjs",
+          "source_sha256": "500e94cb3e4056772df2c12af6c57c4e408fd26196c2f11068d96335af8c7380"
+        },
+        {
+          "path": "frontend/src/companion/mucaro-atlas.png",
+          "source_sha256": "026fd72beea00b1b2f7b93069b81eb29a2a4459b5bab21c03be1992771700bbd"
+        },
+        {
+          "path": "frontend/src/companion/mucaro-home.css",
+          "source_sha256": "bc8f5a4ed084a495996623108ab4b785de3476dbd32882e640e7422a2055857b"
+        },
+        {
+          "path": "frontend/src/companion/mucaro-mobility.mjs",
+          "source_sha256": "38f00c73334530754039a83b8c57db30d5845d09e2e7823d09f6f4d0ce46b36f"
+        },
+        {
+          "path": "frontend/src/companion/mucaro-movement.mjs",
+          "source_sha256": "a210a9bebc4bff50c9e449f3cb1fdbf5d263232b39a701f888c29fcd3a864829"
+        },
+        {
+          "path": "frontend/src/companion/mucaro-reference.css",
+          "source_sha256": "eae530588b9b691839c6f5bd59249632b9a8e8889c7051ae0275225d84871350"
+        },
+        {
+          "path": "frontend/src/companion/mucaro-scene.webp",
+          "source_sha256": "7ccdbfccedd597bf2289dbd540258addb51a8231a9631428a5a312809f4dd541"
+        },
+        {
+          "path": "frontend/src/companion/qualification.css",
+          "source_sha256": "b20679eee7f8eb99da9080b742e92726807db38a68abe9d63ce018ac9a219f00"
+        },
+        {
+          "path": "frontend/src/companion/response-work.mjs",
+          "source_sha256": "bcd288e2e57613df5aced07ffbb437385b334e12c4b4c540ef1015404fb3dc34"
+        },
+        {
+          "path": "frontend/src/companion/useMucaritoHero.js",
+          "source_sha256": "3c59e010980c73c47454f337c4a953c86dc0e631781d7509071760847e451727"
+        },
+        {
+          "path": "frontend/tests/homeDock.test.mjs",
+          "source_sha256": "f4f41c1c529893424d2bf1bcbf036469128310cc90024271ae7c7382f0bc0f15"
+        },
+        {
+          "path": "frontend/tests/homeFortPerch.test.mjs",
+          "source_sha256": "1c5d9c57e84a25ba192eedf43438b615696b712af29b0dc1015f1b5438839488"
+        },
+        {
+          "path": "frontend/tests/mucaritoInteraction.test.mjs",
+          "source_sha256": "f7e5623c9c67ef494075fc982d2ddf8f3d65e779180c9c8b6ce1151494ea5826"
+        },
+        {
+          "path": "frontend/tests/responseWork.test.mjs",
+          "source_sha256": "e65106afad5350f4b3b21a40b24c5ac7a2e383b345117516f083aa54ac292d14"
+        }
+      ]
+    },
+    "edits_to_recovered_files": {
+      "controller.js": [
+        "Chat size on every page but Home.",
+        "Reduced motion and Do not disturb: a 240 ms straight glide in place of a jump.",
+        "Controls in an inert region are not obstacles.",
+        "A control counts as an obstacle only where its scroll area shows it.",
+        "The element's own transform follows the flight (WebKit end-of-flight glitch)."
+      ],
+      "MucaroHome.jsx": [
+        "Icons from Sidebar.jsx.",
+        "The Tasks control opens Mucarito Agent.",
+        "aria-haspopup=dialog removed: Workspaces opens the sidebar, not a dialog."
+      ],
+      "unchanged": "Sprite atlas, scene, poses, expressions, reactions, sleep and wake, and the Home flight."
+    },
+    "superseded_merged_code": [
+      "The reserved 28px .companion-perch rule: replaced by a 54px perch that fits the owl.",
+      "The static brand text in the sidebar and top bar: replaced by the Home button.",
+      "The two rendered checks for an empty reserved perch: replaced by checks for the owl's width."
+    ],
+    "suites": {
+      "frontend_node_tests": {
+        "where": "Node 26.8.2",
+        "command": "npm run build (frontend)",
+        "passed": 113,
+        "failed": 0
+      },
+      "backend_pytest": {
+        "where": "Python 3.11.16",
+        "command": "PYTHONPATH=.:backend python -m pytest backend/tests -q",
+        "passed": 2554,
+        "skipped": 10,
+        "failed": 1,
+        "errors": 1,
+        "at": "cd786325; backend code is identical to the base commit",
+        "failures": [
+          "test_mucaro100_closure_register.py::test_exact_head_generation_is_byte_for_byte_deterministic_and_source_bound: needs a clean checkout and files were being edited during the run. Passed when run again on a clean commit.",
+          "test_schedules.py::test_next_time_is_strictly_after_and_in_local_time (error): this Python build has no time.tzset. Same error on the base commit."
+        ]
+      },
+      "rendered_qa_chromium": {
+        "where": "owner's Mac (Intel, macOS), both engines at once",
+        "status": "RENDERED_QA_FAIL",
+        "head_sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
+        "worktree_clean": true,
+        "browser": "chromium 160.0.8195.19",
+        "passed": 457,
+        "failed": 1,
+        "total": 458,
+        "companion_scenario": {
+          "passed": 62,
+          "total": 62
+        },
+        "screenshots": 99,
+        "serious_or_critical_axe_violations": 0,
+        "failures": [
+          "[desktop] repeated stream failures pause live updates with a visible Resume (M3b): paused: false, 13 attempts before pausing"
+        ],
+        "receipt_sha256": "d107f93c3c9bdf19dd5c323f22f8ba50c10f9a0be72e1f9b9794ef1e99b1e590"
+      },
+      "rendered_qa_webkit": {
+        "where": "owner's Mac (Intel, macOS), both engines at once",
+        "status": "RENDERED_QA_FAIL",
+        "head_sha": "e730c60d67294b6806c7c67fd1ad76d3348fde44",
+        "worktree_clean": true,
+        "browser": "webkit 27.2",
+        "passed": 455,
+        "failed": 2,
+        "total": 457,
+        "companion_scenario": {
+          "passed": 62,
+          "total": 62
+        },
+        "screenshots": 99,
+        "serious_or_critical_axe_violations": 0,
+        "failures": [
+          "[iphone] touch targets are at least 44px tall: select:A program on this computer (st, select:hybridbm25persistentsemanticle",
+          "[desktop] repeated stream failures pause live updates with a visible Resume (M3b): paused: false, 31 attempts before pausing"
+        ],
+        "receipt_sha256": "85ba429f4cd53f336dcf74f446a965bc177304d6010eb5a3a79160d5fbfad14c"
+      },
+      "rendered_qa_chromium_base": {
+        "where": "owner's Mac (Intel, macOS), both engines at once",
+        "status": "RENDERED_QA_FAIL",
+        "head_sha": "759d029aa66881e44f2aafbbd60344f04b32eb73",
+        "worktree_clean": false,
+        "browser": "chromium 160.0.8195.19",
+        "passed": 395,
+        "failed": 1,
+        "total": 396,
+        "screenshots": 88,
+        "serious_or_critical_axe_violations": 0,
+        "failures": [
+          "[desktop] repeated stream failures pause live updates with a visible Resume (M3b): paused: false, 8 attempts before pausing"
+        ],
+        "receipt_sha256": "d0ab2609ab43aed3c53ff89a8ca780d23c2e847620a64be080b4fe44791c1984"
+      },
+      "rendered_qa_webkit_base": {
+        "where": "owner's Mac (Intel, macOS), both engines at once",
+        "status": "RENDERED_QA_FAIL",
+        "head_sha": "759d029aa66881e44f2aafbbd60344f04b32eb73",
+        "worktree_clean": false,
+        "browser": "webkit 27.2",
+        "passed": 393,
+        "failed": 2,
+        "total": 395,
+        "screenshots": 88,
+        "serious_or_critical_axe_violations": 0,
+        "failures": [
+          "[iphone] touch targets are at least 44px tall: select:A program on this computer (st, select:hybridbm25persistentsemanticle",
+          "[desktop] repeated stream failures pause live updates with a visible Resume (M3b): paused: false, 33 attempts before pausing"
+        ],
+        "receipt_sha256": "1bd57220565d73fdb5a8375bd659ae6c858aa5fb0fc9fda9a1b5daf7e1d553e5"
+      },
+      "json_validation": "JSON_OK checked=50",
+      "flagpole_inventory": "FLAGPOLE_INVENTORY_OK",
+      "desktop_package_self_test": "DESKTOP_PACKAGE_READY"
+    },
+    "failures_shared_with_the_base_commit": [
+      "Paused event stream (M3b), both engines: fails in every full run on this Mac, on the base commit too, and passes when its scenario runs alone. Cause not proven.",
+      "WebKit select height 23px at iPhone width: same on the base commit; macOS WebKit draws native selects. The Linux CI run of pull request 432 passed this check."
+    ],
+    "defects_found_and_fixed_during_validation": [
+      "Controls scrolled out of sight under the top bar pushed the owl off its perch.",
+      "WebKit showed the owl back at its old perch for a moment when a flight ended."
+    ],
+    "not_verified": [
+      "The packaged macOS app from this source: the build needs Apple Silicon and this Mac is Intel. The macos-app workflow can build it.",
+      "A person looking at the native window.",
+      "A physical iPhone: its width is emulated in desktop engines.",
+      "The single-key and arrow controls of the owl, sleep and wake, and long idle behaviour in this shell: the original unit tests pass, with no rendered check.",
+      "With reduced motion, Home and Chat change without a flight between the large and small owl, as in the original."
+    ],
+    "changed_files": [
+      {
+        "path": "docs/release/UI_ACCESSIBILITY.md",
+        "change": "M",
+        "sha256": "5a5e857240297a67f8657ed2a6ed40d414f0a1adc810a7e3463f816d7c7a0097"
+      },
+      {
+        "path": "frontend/package.json",
+        "change": "M",
+        "sha256": "c3b07393b91ed5c8d68864b95c6ec187ddd1ba50b15d370917119e30bdbc4b12"
+      },
+      {
+        "path": "frontend/src/App.jsx",
+        "change": "M",
+        "sha256": "b6b477642656900df005d41f256f9cb4be0b1f55ba19de10048ec9b1371d3379"
+      },
+      {
+        "path": "frontend/src/companionPerch.js",
+        "change": "A",
+        "sha256": "fa786ee54a21f1fab25d3705dfc5f5f48f1fa8f59e30e3380e763b52e0363e6f"
+      },
+      {
+        "path": "frontend/src/components/ChatView.jsx",
+        "change": "M",
+        "sha256": "b3d99c1f891570575b5c6d88e5ef0d1a222d4946164fec5a8e6c8b99fb1fa0dc"
+      },
+      {
+        "path": "frontend/src/components/CompanionAnchor.jsx",
+        "change": "A",
+        "sha256": "5080083f294397feb5746996e5438868c2eaeaef51ff533f03be61c6c970dc68"
+      },
+      {
+        "path": "frontend/src/components/Sidebar.jsx",
+        "change": "M",
+        "sha256": "d5b551d8b1d2688d5746c05cbb39f935e870ac1e85a0db4287bcaee16248af3b"
+      },
+      {
+        "path": "frontend/src/components/agent/AgentWorkspace.jsx",
+        "change": "M",
+        "sha256": "004cade6464268ac86e424ad90de675375d8feeabcf39597244986fe7a1b7a74"
+      },
+      {
+        "path": "frontend/src/components/workspaces/SettingsWorkspace.jsx",
+        "change": "M",
+        "sha256": "e25043b3f1eb25ad8edbec44b8c3ea0c056a2abf624072469861fd41b108fdf6"
+      },
+      {
+        "path": "frontend/src/main.jsx",
+        "change": "M",
+        "sha256": "618fa7057be4efc40e13040afbd526012534060b72ec349e091ab7bedab39289"
+      },
+      {
+        "path": "frontend/src/styles.css",
+        "change": "M",
+        "sha256": "a8d64d8d47267c20a2c8015a99526960335671893cf93e0f6ee990d6e14c632c"
+      },
+      {
+        "path": "frontend/tests/companionPerch.test.mjs",
+        "change": "A",
+        "sha256": "29e603e1b6a3f967670441fada2399405c25c7bb7d41e09e952e7184164678c7"
+      },
+      {
+        "path": "frontend/tests/uiUniqueness.test.mjs",
+        "change": "M",
+        "sha256": "a0ec0011891cf07a1ad81267ae5c9845d3ee353f606db3fbfeedf1592e280a21"
+      },
+      {
+        "path": "qa/rendered/rendered_qa.mjs",
+        "change": "M",
+        "sha256": "90a8b164a31e21dc2fccd35801dfaf0b002586f5ef54bbe3b9aff383e797f6d7"
+      }
+    ]
   }
 }

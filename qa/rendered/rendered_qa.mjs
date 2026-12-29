@@ -2,7 +2,7 @@
 // backend at desktop and iPhone widths, saves screenshots, runs axe, and writes a receipt.
 // Usage: node rendered_qa.mjs [--python PATH] [--out DIR] [--browser chromium|webkit] [--executable PATH] [--only-new] [--scenarios a,b]
 // --only-new runs just the resilience, streams, gate, lan, clipboard, activation and share scenarios; --scenarios picks some of them
-// (and can name `agent`, the Mucarito Agent scenario, which otherwise runs with the base scenarios)
+// (and can name `agent` or `companion`, the Mucarito Agent and owl scenarios, which otherwise run with the base scenarios)
 // (development aids: their receipts are marked partial).
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, webkit, devices } from "playwright";
@@ -490,8 +490,8 @@ async function scenario(browser, base, viewport, contextOptions) {
     check("Mucarito Agent sits directly beneath the identity and New chat", viewport,
       brandBox.y < newBox.y && newBox.y < agentBox.y && agentBox.y - (newBox.y + newBox.height) < 12 && newBox.y - (brandBox.y + brandBox.height) < 24,
       `brand ${Math.round(brandBox.y)}, new chat ${Math.round(newBox.y)}, agent ${Math.round(agentBox.y)}`);
-    check("the companion perch is reserved beside the brand and never takes a click", viewport,
-      perchBox && perchBox.width >= 24 && perchBox.x >= brandBox.x && Math.abs(perchBox.y + perchBox.height / 2 - (brandBox.y + brandBox.height / 2)) < 12 &&
+    check("the companion perch beside the brand fits the owl and never takes a click", viewport,
+      perchBox && perchBox.width >= 53 && perchBox.x >= brandBox.x && Math.abs(perchBox.y + perchBox.height / 2 - (brandBox.y + brandBox.height / 2)) < 12 &&
         (await perch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none", JSON.stringify(perchBox));
     check("the main sidebar entries are at least 44px tall", viewport, newBox.height >= 44 && agentBox.height >= 44, `${newBox.height} / ${agentBox.height}`);
   }
@@ -929,8 +929,8 @@ async function agentScenario(browser, base, viewport, profile, axeResults) {
       check("the agent reports that it needs the person", viewport, (await page.getByTestId("agent-state").innerText()).trim() === "Needs you");
       check("the overview itemises what is waiting", viewport, /wait(s)? for your approval/.test(await page.getByTestId("agent-attention").innerText()));
       const agentPerch = page.locator('[data-companion-perch="agent"]');
-      check("the agent header reserves the companion's landing place", viewport,
-        (await agentPerch.count()) === 1 && (await agentPerch.boundingBox()).width >= 24 && (await agentPerch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none");
+      check("the agent header has a landing place that fits the companion", viewport,
+        (await agentPerch.count()) === 1 && (await agentPerch.boundingBox()).width >= 53 && (await agentPerch.evaluate((el) => getComputedStyle(el).pointerEvents)) === "none");
 
       // Tabs by keyboard: arrows move and select, End and Home jump, only the selected tab is in the tab order.
       const selected = () => page.getByRole("tab", { selected: true }).innerText().then((text) => text.replace(/\s*\d+$/, "").trim());
@@ -1056,6 +1056,290 @@ async function agentScenario(browser, base, viewport, profile, axeResults) {
     } finally {
       await context.close();
       await fetch(`${base}/conversations/${chatId}`, { method: "DELETE" }).catch(() => {});
+    }
+  });
+}
+
+// Mucarito (the companion): where the owl rests, how it flies, and that it never gets in the way. A flight is sampled
+// on every animation frame, so "continuous, never faded, the same element" is measured and not assumed.
+const OWL = "#sprite-v2";
+
+async function owlAt(page, slot, timeout = 8000) {
+  // Resting: no flight, and standing centred on the perch. The controller quietly picks another place when a perch is
+  // blocked, so having moved is not enough. Near the top edge the owl is kept inside the window.
+  // A function and not source text: the app's content security policy refuses eval.
+  const read = ([selector, name, wait]) => {
+    const pet = document.querySelector(selector);
+    const perch = document.querySelector(`[data-companion-perch="${name}"]`)?.getBoundingClientRect();
+    if (!pet || pet.hidden || !perch) return null;
+    const box = pet.getBoundingClientRect();
+    const top = Math.max(0, perch.bottom - box.height);
+    const off = { x: Math.round(box.left + box.width / 2 - perch.left - perch.width / 2), y: Math.round(box.top - top) };
+    const still = !pet.getAnimations().some((row) => row.playState === "running");
+    const ok = still && Math.abs(off.x) <= 2 && Math.abs(off.y) <= 3 && getComputedStyle(pet).visibility === "visible";
+    return wait ? ok : { ok, off, still, box: [box.left, box.top, box.width].map(Math.round) };
+  };
+  await page.waitForFunction(read, [OWL, slot, true], { timeout }).catch(() => {}); // the caller's check reports where it is
+  return page.evaluate(read, [OWL, slot, false]);
+}
+
+async function startSampling(page) {
+  await page.evaluate((selector) => {
+    const shown = (el) => {
+      if (!el || !el.isConnected || el.hidden) return false;
+      const style = getComputedStyle(el);
+      return style.visibility === "visible" && style.display !== "none" && el.getBoundingClientRect().width > 0;
+    };
+    const pet = document.querySelector(selector);
+    const rows = [];
+    window.__owl = { pet, rows, on: true };
+    const step = () => {
+      if (!window.__owl.on) return;
+      const now = document.querySelector(selector);
+      const overlay = document.querySelector("[data-owl-launch-flight]");
+      const hero = document.querySelector(".mucaro-home .mucaro-character");
+      const lead = shown(overlay) ? overlay : shown(now) ? now : shown(hero) ? hero : null;
+      const box = lead?.getBoundingClientRect();
+      rows.push({
+        t: performance.now(), who: lead === overlay && lead ? "overlay" : lead === now && lead ? "small" : lead ? "large" : "none",
+        x: box ? box.left + box.width / 2 : null, y: box ? box.top + box.height / 2 : null,
+        same: now === pet, copies: document.querySelectorAll(selector).length, owls: [overlay, now, hero].filter(shown).length,
+        opacity: lead ? Number(getComputedStyle(lead).opacity) : null, phase: now?.dataset.phase,
+      });
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }, OWL);
+}
+
+async function stopSampling(page) {
+  const rows = await page.evaluate(() => {
+    window.__owl.on = false;
+    return window.__owl.rows;
+  });
+  const seen = rows.filter((row) => row.x != null);
+  const moves = seen.slice(1).map((row, i) => ({ d: Math.hypot(row.x - seen[i].x, row.y - seen[i].y), dt: row.t - seen[i].t }));
+  const moving = moves.filter((move) => move.d > 0.3);
+  const first = seen[0];
+  const last = seen[seen.length - 1];
+  const distance = first ? Math.hypot(last.x - first.x, last.y - first.y) : 0;
+  return {
+    rows, seen, distance, frames: moving.length,
+    // Pixels per millisecond: a slow frame covers more ground without being a jump.
+    speed: Math.max(0, ...moves.map((move) => move.d / Math.max(move.dt, 8))),
+    largest: Math.max(0, ...moves.map((move) => move.d)),
+    time: moving.length ? moving.reduce((sum, move) => sum + move.dt, 0) : 0,
+    opaque: seen.every((row) => row.opacity === 1), same: rows.every((row) => row.same && row.copies === 1),
+    one: rows.every((row) => row.owls === 1), missing: rows.filter((row) => row.owls === 0).length, double: rows.filter((row) => row.owls > 1).length,
+  };
+}
+
+const flightSummary = (run) => `${run.frames} moving frames over ${Math.round(run.time)}ms, ${Math.round(run.distance)}px, largest step ${Math.round(run.largest)}px, fastest ${run.speed.toFixed(2)}px/ms`;
+
+// Every visible control still receives a click at its middle, and the resting owl's box touches none of them.
+async function owlBlocks(page) {
+  return page.evaluate((selector) => {
+    const pet = document.querySelector(selector);
+    const owl = pet.getBoundingClientRect();
+    const bad = [];
+    for (const el of document.querySelectorAll("#root button, #root a, #root input, #root textarea, #root select, #root [role=tab]")) {
+      if (el.closest("[inert], [hidden]") || el.matches(".skip-link")) continue;
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height || getComputedStyle(el).visibility === "hidden") continue;
+      const overlap = box.right > owl.left + 0.5 && box.left < owl.right - 0.5 && box.bottom > owl.top + 0.5 && box.top < owl.bottom - 0.5;
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (overlap || (hit && pet.contains(hit))) bad.push(el.getAttribute("aria-label") || el.textContent.trim().slice(0, 30));
+    }
+    return bad;
+  }, OWL);
+}
+
+async function companionScenario(browser, base, viewport, profile, axeResults) {
+  const phone = viewport.includes("iphone");
+  const home = phone ? "bar" : "chat";
+  const open = async (extra = {}) => {
+    const context = await browser.newContext({ ...profile, ...extra, baseURL: base });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    page.on("pageerror", (err) => errors.push(String(err)));
+    await page.goto("/");
+    await page.locator("#composer-input").waitFor();
+    return { context, page, errors };
+  };
+  const goAgent = async (page) => {
+    if (phone) {
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.waitForTimeout(450);
+    }
+    await startSampling(page);
+    await page.getByTestId("agent-entry").click();
+  };
+  const goChat = async (page) => {
+    if (phone) {
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.waitForTimeout(450);
+    }
+    await startSampling(page);
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "New chat" }).click();
+  };
+
+  await guarded("Mucarito", viewport, async () => {
+    const { context, page, errors } = await open();
+    try {
+      const atChat = await owlAt(page, home);
+      check("the app opens on Chat with the owl on the brand perch", viewport, atChat?.ok, JSON.stringify(atChat));
+      check("on Chat the owl covers no control", viewport, (await owlBlocks(page)).length === 0, (await owlBlocks(page)).join(", "));
+      await shot(page, viewport, "owl-chat");
+
+      await goAgent(page);
+      await page.waitForFunction((selector) => document.querySelector(selector)?.dataset.phase === "flight", OWL, { timeout: 5000 }).catch(() => {});
+      await shot(page, viewport, "owl-flight-to-agent");
+      const atAgent = await owlAt(page, "agent");
+      const there = await stopSampling(page);
+      check("the owl lands on the Agent perch", viewport, atAgent?.ok, JSON.stringify(atAgent));
+      check("Chat to Agent is one continuous flight, not a jump", viewport, there.distance > 40 && there.frames >= 8 && there.speed < 4, flightSummary(there));
+      check("Chat to Agent keeps the same element at full opacity", viewport, there.same && there.opaque);
+      check("on the Agent page the owl covers no control", viewport, (await owlBlocks(page)).length === 0, (await owlBlocks(page)).join(", "));
+      const title = await page.locator("#agent-title").boundingBox();
+      check("the owl does not cover the Agent title", viewport, atAgent && title && atAgent.box[0] >= title.x + title.width - 1, JSON.stringify({ owl: atAgent?.box, title }));
+      await shot(page, viewport, "owl-agent");
+      axeResults?.push(await axe(page, viewport, "owl-agent"));
+
+      await goChat(page);
+      const back = await owlAt(page, home);
+      const returned = await stopSampling(page);
+      check("the owl flies back to the brand perch", viewport, back?.ok && returned.frames >= 8 && returned.speed < 4 && returned.same && returned.opaque, `${JSON.stringify(back)}; ${flightSummary(returned)}`);
+
+      if (phone) {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        await page.waitForTimeout(500);
+        const covered = await page.evaluate((selector) => getComputedStyle(document.querySelector(selector)).visibility, OWL);
+        check("the full-screen navigation covers the owl", viewport, covered === "hidden", covered);
+        await page.getByRole("button", { name: "Close navigation" }).first().click();
+        check("closing the navigation shows the owl on its perch again", viewport, (await owlAt(page, home))?.ok);
+      } else {
+        await page.getByRole("button", { name: "Close navigation" }).first().click();
+        const closed = await owlAt(page, "bar");
+        check("with the sidebar closed the owl perches in the top bar", viewport, closed?.ok, JSON.stringify(closed));
+        check("in the top bar the owl covers no control", viewport, (await owlBlocks(page)).length === 0, (await owlBlocks(page)).join(", "));
+        await shot(page, viewport, "owl-sidebar-closed");
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        check("opening the sidebar brings the owl back beside the brand", viewport, (await owlAt(page, "chat"))?.ok);
+        // Rows scrolled up behind the brand are out of sight, so they must not push the owl off its perch.
+        await page.locator(".conversation-list").evaluate((list) => {
+          const row = list.querySelector("li");
+          for (let i = 0; i < 40; i += 1) {
+            const copy = document.createElement("li");
+            copy.innerHTML = "<button type='button'>Filler chat</button>";
+            list.insertBefore(copy, row);
+          }
+          list.scrollTop = 300;
+        });
+        await page.waitForTimeout(600);
+        const listed = await owlAt(page, "chat");
+        check("a scrolled chat list leaves the owl on its perch", viewport, listed?.ok, JSON.stringify(listed));
+      }
+
+      // An Agent header scrolled out of view is no perch: the owl goes back to the brand, and returns with it.
+      await goAgent(page);
+      await owlAt(page, "agent");
+      await stopSampling(page);
+      await page.locator(".agent-workspace").evaluate((el) => {
+        const filler = document.createElement("div");
+        filler.style.cssText = "flex:none;height:1600px";
+        el.append(filler);
+        el.scrollTop = 400;
+      });
+      const away = await owlAt(page, home);
+      check("scrolling the Agent header away sends the owl to the brand", viewport, away?.ok, JSON.stringify(away));
+      await page.locator(".agent-workspace").evaluate((el) => (el.scrollTop = 0));
+      check("scrolling back returns the owl to the Agent perch", viewport, (await owlAt(page, "agent"))?.ok);
+
+      // Keyboard and touch stay as they were: a tap greets.
+      await page.locator(OWL).click();
+      const greeted = await page.waitForFunction((selector) => document.querySelector(selector).dataset.reaction, OWL, { timeout: 3000 }).then((row) => row.jsonValue(), () => "");
+      check("a click on the owl still greets", viewport, Boolean(greeted), greeted);
+
+      await page.locator(OWL).focus();
+      await page.keyboard.press("Shift+F10");
+      await page.locator("#owl-options").getByRole("button", { name: "Hide companion" }).click();
+      check("Hide companion hides the owl", viewport, await page.waitForFunction((selector) => document.querySelector(selector).hidden, OWL, { timeout: 3000 }).then(() => true, () => false));
+      if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
+      await openWorkspace(page, "Settings");
+      await page.getByRole("checkbox", { name: "Show Mucarito" }).check();
+      const again = await owlAt(page, home);
+      check("Settings, scrolled to its switch, shows the owl on its perch again", viewport, again?.ok, JSON.stringify(again));
+      check("Mucarito on Chat and Agent has no console errors", viewport, errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await guarded("Mucarito Home", viewport, async () => {
+    const { context, page, errors } = await open();
+    try {
+      await owlAt(page, home);
+      await startSampling(page);
+      await page.locator(phone ? ".brand-inline" : ".brand-home").click();
+      await page.waitForTimeout(420);
+      await shot(page, viewport, "owl-flight-to-home");
+      await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch", null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      const toHome = await stopSampling(page);
+      check("the brand opens Home and moves focus to its title", viewport, await page.evaluate(() => document.activeElement?.id === "mucaro-home-title"));
+      check("Chat to Home is one continuous flight", viewport, toHome.frames >= 8 && toHome.speed < 4 && toHome.opaque, flightSummary(toHome));
+      check("exactly one owl shows in every frame on the way Home", viewport, toHome.one, `none in ${toHome.missing}, two in ${toHome.double} of ${toHome.rows.length}`);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      check("Home does not overflow sideways", viewport, wide <= 0, `${wide}px`);
+      const layout = await page.evaluate(() => {
+        const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const [hero, dock, title] = [box(".mucaro-home .mucaro-character"), box(".mucaro-home-dock"), box("#mucaro-home-title")];
+        const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+        return { dockClear: apart(hero, dock), titleClear: apart(title, dock), inView: dock.bottom <= innerHeight && dock.left >= 0 && dock.right <= innerWidth };
+      });
+      check("Home's owl, title and dock do not collide", viewport, layout.dockClear && layout.titleClear && layout.inView, JSON.stringify(layout));
+      await shot(page, viewport, "owl-home");
+      axeResults?.push(await axe(page, viewport, "home"));
+
+      await startSampling(page);
+      await page.getByRole("button", { name: "Open Chat" }).click();
+      const landed = await owlAt(page, home);
+      const toChat = await stopSampling(page);
+      check("Home to Chat lands the small owl on its perch", viewport, landed?.ok, JSON.stringify(landed));
+      check("Home to Chat is one continuous flight", viewport, toChat.frames >= 8 && toChat.speed < 4 && toChat.opaque, flightSummary(toChat));
+      check("exactly one owl shows in every frame on the way to Chat", viewport, toChat.one, `none in ${toChat.missing}, two in ${toChat.double} of ${toChat.rows.length}`);
+
+      await page.locator(phone ? ".brand-inline" : ".brand-home").click();
+      await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch");
+      await page.getByRole("button", { name: "Open Mucarito Agent" }).click();
+      check("Home's Agent control opens the agent, with the owl on its perch", viewport, (await owlAt(page, "agent"))?.ok);
+      await page.locator(phone ? ".brand-inline" : ".brand-home").click();
+      await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch");
+      await page.locator(".mucaro-home-tools").click();
+      check("Home's Workspaces control opens the sidebar at that group", viewport,
+        (await appears(page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Memory", exact: true }))));
+      check("Home has no console errors", viewport, errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await guarded("Mucarito reduced motion", viewport, async () => {
+    const { context, page } = await open({ reducedMotion: "reduce" });
+    try {
+      await owlAt(page, home);
+      await goAgent(page);
+      const atAgent = await owlAt(page, "agent");
+      const run = await stopSampling(page);
+      // Distance of every sampled point from the straight line between the two perches.
+      const [a, b] = [run.seen[0], run.seen[run.seen.length - 1]];
+      const bend = Math.max(0, ...run.seen.map((p) => Math.abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))));
+      check("with reduced motion the owl makes a short straight glide", viewport,
+        atAgent?.ok && run.frames >= 3 && run.time < 450 && bend < 3 && run.opaque && run.same && run.rows.every((row) => row.phase !== "flight"),
+        `${flightSummary(run)}, ${bend.toFixed(1)}px off the line, phases ${[...new Set(run.rows.map((row) => row.phase))].join("/")}, same ${run.same}, opaque ${run.opaque}, ${JSON.stringify(atAgent)}`);
+    } finally {
+      await context.close();
     }
   });
 }
@@ -2587,6 +2871,10 @@ try {
   if (!onlyNew || scenarioFilter.includes("agent")) {
     await agentScenario(browser, base, "agent-desktop", desktopProfile(), axeResults);
     await agentScenario(browser, base, "agent-iphone", iphoneProfile(), axeResults);
+  }
+  if (!onlyNew || scenarioFilter.includes("companion")) {
+    await companionScenario(browser, base, "owl-desktop", desktopProfile(), axeResults);
+    await companionScenario(browser, base, "owl-iphone", iphoneProfile(), axeResults);
   }
   if (!onlyNew) {
     const headers = (await fetch(`${base}/`)).headers;
