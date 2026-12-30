@@ -1,0 +1,8 @@
+
+.main .mucaro-home{display:grid;flex:1;min-width:0;min-height:0}
+.mucaro-chat-page:not([hidden]){display:flex;flex-direction:column;min-height:0}
+.mucaro-chat-page .chat{flex:1;height:auto}
+.mucaro-back-home{color:#fff1df;background:transparent;border:1px solid #c79a82;border-radius:12px;padding:7px 10px}
+#sprite-v2:focus-visible,#owl-options button:focus-visible,#owl-options input:focus-visible{outline:3px solid #f8c79c;outline-offset:2px;box-shadow:0 0 0 5px #26130c}
+.mucaro-chat-top{grid-template-columns:minmax(102px,1fr) minmax(64px,156px) 1fr}
+@media(max-width:480px){.mucaro-back-home{font-size:12px}.mucaro-chat-top{grid-template-columns:109px 1fr 48px}}

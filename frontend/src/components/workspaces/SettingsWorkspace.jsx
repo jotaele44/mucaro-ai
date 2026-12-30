@@ -10,7 +10,7 @@ import { NotificationSettings } from "../NotificationSettings.jsx";
 import { useOnline } from "../../online.js";
 
 // One settings home (TGT-033): model, model store, voice input, connectors, notifications, retrieval, access token and offline capability view.
-export function SettingsWorkspace({ options, onOptionsChange, announce }) {
+export function SettingsWorkspace({ options, onOptionsChange, announce, companionShown, onShowCompanion }) {
   const [manifest, setManifest] = useState(null);
   const [config, setConfig] = useState(null);
   const [token, setToken] = useState(api.getOperatorToken());
@@ -61,6 +61,14 @@ export function SettingsWorkspace({ options, onOptionsChange, announce }) {
           <select value={options.retrieval_strategy} onChange={(event) => onOptionsChange({ ...options, retrieval_strategy: event.target.value })}>
             {["hybrid", "bm25", "persistent", "semantic", "lexical", "vector"].map((strategy) => <option key={strategy} value={strategy}>{strategy}</option>)}
           </select>
+        </label>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>Mucarito</legend>
+        <label className="switch">
+          <input type="checkbox" checked={companionShown} onChange={(event) => onShowCompanion(event.target.checked)} />
+          <span>Show Mucarito</span>
         </label>
       </fieldset>
 
