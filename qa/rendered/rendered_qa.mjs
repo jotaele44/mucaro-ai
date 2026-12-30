@@ -1129,8 +1129,10 @@ async function stopSampling(page) {
   const first = seen[0];
   const last = seen[seen.length - 1];
   const distance = first ? Math.hypot(last.x - first.x, last.y - first.y) : 0;
+  // The longest wait for a frame, and when it began: a jump with a long gap is a page that stopped drawing.
+  const gap = rows.slice(1).reduce((worst, row, i) => (row.t - rows[i].t > worst.ms ? { ms: row.t - rows[i].t, at: rows[i].t - rows[0].t } : worst), { ms: 0, at: 0 });
   return {
-    rows, seen, distance, frames: moving.length,
+    rows, seen, distance, gap, frames: moving.length,
     // Pixels per millisecond: a slow frame covers more ground without being a jump.
     speed: Math.max(0, ...moves.map((move) => move.d / Math.max(move.dt, 8))),
     largest: Math.max(0, ...moves.map((move) => move.d)),
@@ -1140,7 +1142,7 @@ async function stopSampling(page) {
   };
 }
 
-const flightSummary = (run) => `${run.frames} moving frames over ${Math.round(run.time)}ms, ${Math.round(run.distance)}px, largest step ${Math.round(run.largest)}px, fastest ${run.speed.toFixed(2)}px/ms`;
+const flightSummary = (run) => `${run.frames} moving frames over ${Math.round(run.time)}ms, ${Math.round(run.distance)}px, largest step ${Math.round(run.largest)}px, fastest ${run.speed.toFixed(2)}px/ms, longest gap ${Math.round(run.gap.ms)}ms at ${Math.round(run.gap.at)}ms`;
 
 // Every visible control still receives a click at its middle, and the resting owl's box touches none of them.
 async function owlBlocks(page) {
@@ -1288,8 +1290,7 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       await owlAt(page, home);
       await startSampling(page);
       await page.locator(phone ? ".brand-inline" : ".brand-home").click();
-      await page.waitForTimeout(420);
-      await shot(page, viewport, "owl-flight-to-home");
+      // No screenshot here: taking one can hold up the frames being measured. The next flight Home is the pictured one.
       await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch", null, { timeout: 5000 });
       await page.waitForTimeout(200);
       const toHome = await stopSampling(page);
@@ -1317,6 +1318,8 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       check("exactly one owl shows in every frame on the way to Chat", viewport, toChat.one, `none in ${toChat.missing}, two in ${toChat.double} of ${toChat.rows.length}`);
 
       await page.locator(phone ? ".brand-inline" : ".brand-home").click();
+      await page.waitForTimeout(420);
+      await shot(page, viewport, "owl-flight-to-home");
       await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch");
       await page.getByRole("button", { name: "Open Mucarito Agent" }).click();
       check("Home's Agent control opens the agent, with the owl on its perch", viewport, (await owlAt(page, "agent"))?.ok);
