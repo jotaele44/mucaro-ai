@@ -1005,10 +1005,16 @@ async function agentScenario(browser, base, viewport, profile, axeResults) {
       await page.getByRole("tab", { name: /^Approvals/ }).click();
       const again = page.locator('[data-testid="agent-approval"][data-stage="proposed"]').first();
       await again.waitFor();
+      const declined = page.waitForResponse((response) => response.request().method() === "POST" && /\/tools\/requests\/[^/]+\/deny$/.test(new URL(response.url()).pathname));
       await again.getByRole("button", { name: /^Decline / }).click();
+      const declinedId = new URL((await declined).url()).pathname.split("/").at(-2);
+      // The stopped task above already left a closed row, so look for this action: the newest closed row, by its status.
+      const declinedShown = await appears(page.locator('[data-testid="agent-approval"][data-stage="closed"]').first().locator(".status-denied"));
+      const decided = await (await fetch(`${base}/agent/approvals`)).json();
+      const declinedRecord = decided.closed.find((call) => call.tool_call_id === declinedId);
       check("a declined action is closed and never runs", viewport,
-        (await appears(page.locator('[data-testid="agent-approval"][data-stage="closed"]').first())) &&
-          (await (await fetch(`${base}/agent/approvals`)).json()).proposed.every((call) => call.conversation_id !== chatId));
+        declinedShown && declinedRecord?.status === "DENIED" && !declinedRecord.executed_at && decided.proposed.every((call) => call.conversation_id !== chatId),
+        `shown=${declinedShown}, record=${declinedRecord?.status}, waiting=${decided.proposed.length}`);
 
       // Activity: the model, tools and sources each task's record holds, and the audit log.
       await page.getByRole("tab", { name: /^Activity/ }).click();
