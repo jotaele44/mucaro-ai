@@ -1421,6 +1421,7 @@ def _phase_agent(run: dict[str, Any], cfg: Settings) -> bool:
             model_name=route["selected_model"],
             cfg=cfg,
             closing_block=True,
+            use_custom_instructions=True,
         )
     except ModelProviderError as exc:
         _fail(run_id, exc.status, exc.detail, cfg)

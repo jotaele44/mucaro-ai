@@ -341,6 +341,20 @@ def run(argv: list[str] | None = None) -> int:
             with contextlib.suppress(FileNotFoundError):
                 instance.unlink()
 
+    def stop_service() -> None:
+        nonlocal service
+        if service is not None:
+            stopping, service = service, None
+            stopping.stop()
+
+    def close_window() -> None:
+        # AppKit can exit without returning from the Cocoa event loop. Do not
+        # leave the model worker to Python's finally/atexit in that case.
+        try:
+            stop_service()
+        finally:
+            release_instance()
+
     def on_gui_ready(detail: dict[str, Any]) -> None:
         if instance is not None:
             update_instance_file(instance, ui={"status": "GUI_CONNECTED", "seconds_to_ui": round(time.monotonic() - started, 3), **detail})
@@ -361,7 +375,7 @@ def run(argv: list[str] | None = None) -> int:
             print(f"DESKTOP_SERVING port={service.port}", flush=True)
             stop.wait()
             return 0
-        outcome = _open_window(url, data_dir, instance=instance, started=started, on_closing=release_instance)
+        outcome = _open_window(url, data_dir, instance=instance, started=started, on_closing=close_window)
         if outcome == "SYSTEM_BROWSER_FALLBACK":
             stop = threading.Event()
             signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -372,10 +386,10 @@ def run(argv: list[str] | None = None) -> int:
         print(f"ERROR_DESKTOP_START_FAILED {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_START_FAILED
     finally:
-        release_instance()
-        if service is not None:
-            service.stop()
-        lock.release()
+        try:
+            close_window()
+        finally:
+            lock.release()
 
 
 def main() -> None:

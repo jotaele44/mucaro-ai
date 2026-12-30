@@ -2412,3 +2412,19 @@ html {
 .project-link {
   padding: 4px 0;
 }
+
+/* Settings: the built-in engine's status, under the list of stored models. */
+.model-runtime-status {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere; /* reason codes and digests are long unbroken strings */
+}
+
+.model-runtime-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
