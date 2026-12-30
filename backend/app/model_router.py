@@ -21,6 +21,7 @@ from .config import Settings, settings
 from .injection_guard import neutralize_fence
 from .model_store import ModelStoreError
 from .permission_engine import PermissionEngineError, PermissionRequest, require as require_permission
+from .personalization import PersonalizationError, apply_instructions
 
 
 class ModelProviderError(RuntimeError):
@@ -1014,6 +1015,14 @@ def _build_prompt(
     return build_grounded_prompt(query, retrieved_chunks, conversation_context, memory_context)
 
 
+def _apply_local_instructions(system: str, user: str, cfg: Settings) -> tuple[str, str]:
+    """Add the person's custom response instructions. Only models on this computer are given them."""
+    try:
+        return apply_instructions(system, user, cfg)
+    except PersonalizationError as exc:
+        raise ModelProviderError("ERROR_CUSTOM_INSTRUCTIONS_READ", str(exc)) from exc
+
+
 def _local_answer(
     query: str,
     retrieved_chunks: list[dict[str, Any]],
@@ -1034,6 +1043,7 @@ def _local_answer(
         model_name, local_cfg, lambda: _probe_server(base_url, local=True)["models"]
     )
     system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded)
+    system, user = _apply_local_instructions(system, user, cfg)
     return _openai_compatible_answer(
         provider=LOCAL_PROVIDER,
         label="Local",
@@ -1105,6 +1115,7 @@ def _engine_answer(
     model = _engine_model_for_call(model_name, cfg)
     timeout = engine_model_settings(cfg)["timeout_seconds"]
     system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded)
+    system, user = _apply_local_instructions(system, user, cfg)
     emitted = [False]
 
     def forward(delta: str) -> None:
@@ -1378,6 +1389,7 @@ def generate_turn(
     model_provider: str | None,
     model_name: str | None = None,
     cfg: Settings = settings,
+    use_custom_instructions: bool = False,
 ) -> dict[str, Any]:
     """One model turn that may request tools.
 
@@ -1390,6 +1402,12 @@ def generate_turn(
     if spec.name not in OPENAI_COMPATIBLE_PROVIDERS:
         raise ModelProviderError("ERROR_MODEL_TOOLS_UNSUPPORTED", f"Provider {spec.name} has no tool-calling adapter.")
     _require_model_invoke(spec, cfg)
+    if use_custom_instructions and spec.name in (LOCAL_PROVIDER, ENGINE_PROVIDER):
+        # The chat's own agent turn starts with its system prompt and the person's message (agent_loop.build_messages).
+        if len(messages) < 2 or messages[0].get("role") != "system" or messages[1].get("role") != "user":
+            raise ModelProviderError("ERROR_CUSTOM_INSTRUCTIONS_CONTEXT", "Expected the main assistant message context.")
+        system, user = _apply_local_instructions(messages[0]["content"], messages[1]["content"], cfg)
+        messages = [{**messages[0], "content": system}, {**messages[1], "content": user}, *messages[2:]]
     if spec.name == ENGINE_PROVIDER:
         engine_model = _engine_model_for_call(model_name, cfg)
         engine_timeout = engine_model_settings(cfg)["timeout_seconds"]
