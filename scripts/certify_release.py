@@ -63,6 +63,8 @@ TRACKED_LARGE_FILE_ALLOWLIST = {
     # Deliberate native application asset. Keep the exception path-specific and bounded
     # so unrelated large tracked files still fail closed.
     "Mucaro AI Setup.app/Contents/Resources/MucaroAI.icns": 3_000_000,
+    # Mucarito's original sprite atlas, kept byte for byte as its author made it.
+    "frontend/src/companion/mucaro-atlas.png": 2_500_000,
 }
 
 
