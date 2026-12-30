@@ -176,3 +176,16 @@ export function toolSummaryLabel(calls) {
 export function transcriptText(turns) {
   return turns.map((turn) => `${turn.role === "user" ? "You" : "Mucaro"}: ${turn.content}`).join("\n\n");
 }
+
+// A chat's next queued message is started by the service a moment after the run before it ends. A page that
+// reads the run list inside that moment sees a queue and nothing running, and no stream would tell it otherwise.
+// These two say when that is the case and how long to wait before reading again.
+export function queueAwaitingStart(runs) {
+  const rows = runs || [];
+  return rows.some((run) => run.state === "QUEUED") && !rows.some((run) => run.state !== "QUEUED" && ACTIVE_STATES.has(run.state));
+}
+
+/** Milliseconds before re-read number `attempt` (from 0), or null once the page should stop asking (about 30 s). */
+export function queueRecheckDelay(attempt) {
+  return attempt >= 0 && attempt < 12 ? Math.min(4000, 250 * 2 ** attempt) : null;
+}
