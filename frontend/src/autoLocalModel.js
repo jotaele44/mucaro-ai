@@ -13,8 +13,11 @@ export const autoLocalModel = () => ({
   connectors: [],
 });
 
-/** The built-in engine with no model named is this same choice, however it was reached. */
-export const isAutoLocal = (model) => model?.model_provider === AUTO_LOCAL_PROVIDER && !model.model_name;
+/**
+ * True for the built-in engine with no model named and proposed actions off. With them on, the model may propose a web
+ * search or a connector that leaves the device, so that chat is not called local only.
+ */
+export const isAutoLocal = (model) => model?.model_provider === AUTO_LOCAL_PROVIDER && !model.model_name && !model.agent;
 
 /** Options for one message: the saved defaults, then the chat's model. Automatic also closes both ways off it. */
 export function modelSendOptions(defaults, model) {

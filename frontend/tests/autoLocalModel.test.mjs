@@ -11,6 +11,13 @@ test("the automatic choice names the built-in engine and carries no consent from
   assert.equal(isAutoLocal(null), false);
 });
 
+test("the engine with proposed actions on is not called local only, and is sent as chosen", () => {
+  const byHand = { ...autoLocalModel(), agent: true, connectors: ["remote-server"] };
+  assert.equal(isAutoLocal(byHand), false);
+  const defaults = { allow_live: false, allow_mock_fallback: true };
+  assert.deepEqual(modelSendOptions(defaults, byHand), { ...defaults, ...byHand });
+});
+
 test("an automatic message never allows a remote model or the source-only fallback, whatever the defaults hold", () => {
   const sent = modelSendOptions({ allow_live: true, allow_mock_fallback: true, top_k: 5 }, { ...autoLocalModel(), allow_live: true });
   // backend/tests/test_auto_local_model.py sends these same three values and proves where they can lead.

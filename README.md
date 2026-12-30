@@ -121,7 +121,8 @@ any API key are saved on the computer that runs Mucaro; the key is never shown a
 
 **Automatic, local only** lets Mucaro pick an installed model that runs on this device. It never uses
 a remote model, even if one was allowed before, and never downloads one. If no local model can
-answer, the message fails and says why.
+answer, the message fails and says why. It also turns proposed actions off; turning them back on
+leaves this choice, because an action can use the network.
 
 With **Let the model propose actions** on (the default for model servers), the chat's model can
 ask to run an action: check the library, search the web, fetch a page, or read a git
