@@ -19,16 +19,16 @@ export function FirstChatFlight({origin,destination="small",done}){
   const [pose,setPose]=useState("idle");
   useLayoutEffect(()=>{
     const art=ref.current, mq=matchMedia("(prefers-reduced-motion: reduce)");
-    let anim,frame,timer,startWatchdog,wings,land,attempts=0,completed=false;
+    let anim,frame,timer,startWatchdog,limit,wings,land,attempts=0,completed=false;
     const finish=()=>{
       if(completed)return;
       completed=true;
-      clearTimeout(startWatchdog);clearTimeout(timer);
+      clearTimeout(startWatchdog);clearTimeout(timer);clearTimeout(limit);
       done();
     };
     const key=(x,y,scale,rotate=0)=>({transform:'translate('+x+'px,'+y+'px) scale('+scale+') rotate('+rotate+'deg)'});
     const measure=()=>{
-      if(completed)return;
+      if(completed||anim)return;
       if(mq.matches||document.hidden||!art.animate){finish();return;}
       const returning=destination==="home";
       const pet=document.querySelector(returning?".mucaro-home .mucaro-character .reference-owl":"#sprite-v2:not([hidden])");
@@ -51,24 +51,30 @@ export function FirstChatFlight({origin,destination="small",done}){
       });
       try {anim=art.animate(frames,{duration:960,fill:"both"});}
       catch {finish();return;}
-      // Arm the animation deadline before handing off the mount watchdog;
-      // neither a rejected animation nor a stalled frame can retain the overlay.
-      timer=setTimeout(finish,1140);
-      clearTimeout(startWatchdog);
-      wings=setTimeout(()=>setPose(sign<0?"flightLeft":"flightRight"),111);
-      land=setTimeout(()=>setPose("idle"),820);
+      clearTimeout(startWatchdog);cancelAnimationFrame(frame);
+      // The flight begins with the first frame drawn, which a busy page can delay:
+      // its deadline and poses count from there. `limit` covers a flight that never begins.
+      Promise.resolve(anim.ready).then(()=>{
+        if(completed)return;
+        timer=setTimeout(finish,1140);
+        wings=setTimeout(()=>setPose(sign<0?"flightLeft":"flightRight"),111);
+        land=setTimeout(()=>setPose("idle"),820);
+      },()=>{});
       anim.finished?.then(finish,()=>{});
     };
     // Start a timer at mount, before either animation frame. A visible host
     // can still starve rAF while delivering JS timers and navigation events.
-    startWatchdog=setTimeout(finish,1200);
+    // WebKit can take over a second to draw Home the first time, so a late start
+    // still flies; the overlay is released after `limit` whatever happens.
+    startWatchdog=setTimeout(measure,1200);
+    limit=setTimeout(finish,4000);
     frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(measure);});
     mq.addEventListener("change",finish);
     addEventListener("resize",finish);
     document.addEventListener("visibilitychange",finish);
     return ()=>{
       completed=true;anim?.cancel();cancelAnimationFrame(frame);
-      clearTimeout(startWatchdog);clearTimeout(timer);clearTimeout(wings);clearTimeout(land);
+      clearTimeout(startWatchdog);clearTimeout(timer);clearTimeout(limit);clearTimeout(wings);clearTimeout(land);
       mq.removeEventListener("change",finish);removeEventListener("resize",finish);
       document.removeEventListener("visibilitychange",finish);
     };

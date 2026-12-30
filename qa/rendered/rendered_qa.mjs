@@ -1317,6 +1317,22 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       check("Home to Chat is one continuous flight", viewport, toChat.frames >= 8 && toChat.speed < 4 && toChat.opaque, flightSummary(toChat));
       check("exactly one owl shows in every frame on the way to Chat", viewport, toChat.one, `none in ${toChat.missing}, two in ${toChat.double} of ${toChat.rows.length}`);
 
+      // WebKit can stop drawing for over a second when Home first opens. The owl waits it out and then flies.
+      await startSampling(page);
+      await page.waitForTimeout(100); // sampled frames before the stop, so the stop itself is measured
+      await page.locator(phone ? ".brand-inline" : ".brand-home").evaluate((brand) => {
+        brand.click();
+        const start = performance.now();
+        while (performance.now() - start < 1400);
+      });
+      await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch", null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      const late = await stopSampling(page);
+      check("a page that stops drawing as Home opens delays the flight and does not skip it", viewport,
+        late.gap.ms >= 1300 && late.frames >= 8 && late.speed < 4 && late.opaque && late.one, flightSummary(late));
+      await page.getByRole("button", { name: "Open Chat" }).click();
+      await owlAt(page, home);
+
       await page.locator(phone ? ".brand-inline" : ".brand-home").click();
       await page.waitForTimeout(420);
       await shot(page, viewport, "owl-flight-to-home");
