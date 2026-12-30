@@ -199,6 +199,15 @@ async function scenario(browser, base, viewport, contextOptions) {
   const citations = lastRun(page).getByRole("button", { name: /open citation from/i });
   check("answer completes with citations", viewport, (await citations.count()) > 0, `${await citations.count()} citations`);
   check("answer text rendered", viewport, (await lastRun(page).locator(".assistant-bubble").count()) === 1);
+  const sourceOnly = lastRun(page).getByTestId("source-only-answer"); // this service has no model, so every answer is quoted text
+  check("an answer no model wrote is labelled as not a model reply", viewport, (await sourceOnly.count()) === 1 && /Not a model reply/.test(await sourceOnly.innerText()));
+  // On a phone the next-vector picker fills the feed, so neither the answer nor its label is in view until it is scrolled.
+  if (viewport === "desktop") {
+    check("that label is in view when the answer lands", viewport, await sourceOnly.evaluate((el) => {
+      const [box, feed] = [el, el.closest(".feed")].map((node) => node.getBoundingClientRect());
+      return box.top >= feed.top && box.bottom <= feed.bottom;
+    }));
+  }
   await shot(page, viewport, "02-answer");
   axeRuns.push(await axe(page, viewport, "answer"));
 
