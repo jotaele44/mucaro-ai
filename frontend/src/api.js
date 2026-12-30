@@ -269,6 +269,7 @@ export const api = {
   createModelApiKey: (name, scopes) => request("/model-api/keys", json("POST", { name, scopes })),
   revokeModelApiKey: (id) => request(`/model-api/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   engineModels: () => request("/engine/models"),
+  engineStatus: () => request("/engine/ps"),
   removeEngineModel: (ref) => request(`/engine/models/${ref.split("/").map(encodeURIComponent).join("/")}`, { method: "DELETE" }),
   pullModel: (source, { name, replace = false } = {}) => request("/engine/models/pull", json("POST", { source, name: name || null, replace })),
   pulls: () => request("/engine/pulls"),

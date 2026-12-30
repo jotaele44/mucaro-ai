@@ -211,3 +211,31 @@ def test_window_allows_downloads_so_save_and_share_work(tmp_path: Path, monkeypa
     assert fake.settings["ALLOW_DOWNLOADS"] is True
     assert started == [{"private_mode": False, "storage_path": str(tmp_path / "webview")}]
 
+
+def test_native_close_stops_service_before_appkit_returns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle: list[str] = []
+
+    class TestService:
+        port = 43210
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            self.security: dict = {}
+
+        def start(self) -> None:
+            lifecycle.append("started")
+
+        def stop(self) -> None:
+            lifecycle.append("stopped")
+
+    def open_window(_url, _data, *, instance, started, on_closing):
+        assert instance.exists()
+        on_closing()
+        assert lifecycle == ["started", "stopped"]
+        assert not instance.exists()
+        return "NATIVE_WINDOW_CLOSED"
+
+    monkeypatch.setattr(desktop_shell, "prepare_environment", lambda *_: None)
+    monkeypatch.setattr(desktop_shell, "LocalService", TestService)
+    monkeypatch.setattr(desktop_shell, "_open_window", open_window)
+    assert desktop_shell.run(["--data-dir", str(tmp_path / "isolated")]) == 0
+    assert lifecycle == ["started", "stopped"]
