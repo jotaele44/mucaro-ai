@@ -1325,6 +1325,49 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
     }
   });
 
+  // One workspace slides in for another. The owl, and the pages it flies between, take no part.
+  await guarded("workspace slide", viewport, async () => {
+    for (const reducedMotion of ["no-preference", "reduce"]) {
+      const { context, page, errors } = await open({ reducedMotion });
+      try {
+        await page.evaluate(() => {
+          window.__slides = [];
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function (frames, options) {
+            if (options?.id === "workspace-slide") window.__slides.push({ view: document.getElementById("main").dataset.workspace, from: frames[0].transform });
+            return animate.call(this, frames, options);
+          };
+        });
+        const go = async (label) => {
+          if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
+          await openWorkspace(page, label);
+        };
+        await go("Sources");
+        await go("Settings");
+        await go("Memory");
+        const settled = await owlAt(page, home);
+        const place = await page.evaluate(async () => {
+          // Measured once the slide is over; a slide that never ended would time this out.
+          await Promise.all(document.querySelector("#main > .workspace").getAnimations().map((slide) => slide.finished));
+          const [main, pane] = [document.getElementById("main"), document.querySelector("#main > .workspace")].map((el) => el.getBoundingClientRect());
+          return { left: pane.left - main.left, wide: document.documentElement.scrollWidth - window.innerWidth };
+        });
+        await go("Chat");
+        await page.locator("#composer-input").waitFor();
+        await page.locator(phone ? ".brand-inline" : ".brand-home").click();
+        await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch", null, { timeout: 5000 });
+        const slides = await page.evaluate(() => window.__slides);
+        const wanted = reducedMotion === "reduce" ? [] : [{ view: "settings", from: "translateX(28px)" }, { view: "memory", from: "translateX(-28px)" }];
+        check(reducedMotion === "reduce" ? "with reduced motion no workspace slides" : "only one workspace replacing another slides, in list order", viewport,
+          JSON.stringify(slides) === JSON.stringify(wanted) && errors.length === 0, JSON.stringify(slides) + errors.join(" | "));
+        check(`after changing workspaces the page and the owl are in place (${reducedMotion})`, viewport,
+          settled?.ok && Math.abs(place.left) < 1 && place.wide <= 0, JSON.stringify({ settled, place }));
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   await guarded("Mucarito reduced motion", viewport, async () => {
     const { context, page } = await open({ reducedMotion: "reduce" });
     try {

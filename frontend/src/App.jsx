@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api, authIssueOf, onAuthIssue } from "./api.js";
 import { ChatView } from "./components/ChatView.jsx";
@@ -21,6 +21,7 @@ import { CodeWorkspace, GisWorkspace, OcrWorkspace } from "./components/workspac
 import { useOnline } from "./online.js";
 import { Sidebar, Icon } from "./components/Sidebar.jsx";
 import { useSidebar } from "./sidebarState.js";
+import { slideDirection, slideWorkspace } from "./workspaceSlide.js";
 
 // Home is the brand itself, and Chat and Mucarito Agent have their own sidebar entries; these are the other workspaces.
 const WORKSPACES = [
@@ -34,6 +35,7 @@ const WORKSPACES = [
   { id: "artifacts", label: "Artifacts" },
   { id: "settings", label: "Settings" },
 ];
+const WORKSPACE_ORDER = WORKSPACES.map((row) => row.id);
 const DEFAULT_OPTIONS = { model_provider: "mock", retrieval_strategy: "hybrid", allow_live: false, top_k: 5 };
 // Foreground liveness check. A phone that was away this long has lost its live streams without any error.
 const HEALTH_POLL_MS = 15000;
@@ -339,6 +341,13 @@ export function App() {
       window.removeEventListener("mucaro-rc2-hide", hide);
     };
   }, [announce, setView, showCompanion]);
+
+  const slidFrom = useRef(view);
+  useLayoutEffect(() => {
+    const from = slidFrom.current;
+    slidFrom.current = view;
+    slideWorkspace(document.querySelector("#main > .workspace"), slideDirection(WORKSPACE_ORDER, from, view));
+  }, [view]);
 
   // Focus follows a crossing: to Home's title, and back to the page when the Home control that was used is gone.
   const lastView = useRef(view);
