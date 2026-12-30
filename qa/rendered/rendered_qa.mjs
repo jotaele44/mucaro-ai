@@ -119,6 +119,14 @@ async function openWorkspace(page, label) {
   await nav.getByRole("button", { name: label, exact: true }).click();
 }
 
+const settingsCategories = (page) => page.getByRole("navigation", { name: "Settings categories" });
+
+// Settings shows one category at a time.
+async function openSettings(page, category) {
+  await openWorkspace(page, "Settings");
+  await settingsCategories(page).getByRole("button", { name: category, exact: true }).click();
+}
+
 const lastRun = (page) => page.locator("article.run").last();
 
 let expectedRuns = 0;
@@ -161,6 +169,38 @@ async function axe(page, viewport, name) {
   const serious = result.violations.filter((v) => ["serious", "critical"].includes(v.impact));
   check(`axe ${name}: no serious/critical WCAG violations`, viewport, serious.length === 0, serious.map((v) => `${v.id}(${v.nodes.length}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")})`).join(", ") || `${result.violations.length} minor`);
   return { view: name, viewport, violations: result.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length })) };
+}
+
+async function settingsSearchChecks(page, viewport) {
+  const rail = settingsCategories(page);
+  const search = rail.getByRole("searchbox", { name: "Search settings" });
+  const listed = () => rail.getByRole("button").allInnerTexts();
+  const pane = (name) => page.getByRole("region", { name, exact: true });
+  await rail.getByRole("button", { name: "Retrieval", exact: true }).click();
+
+  await search.fill("owl");
+  check("settings search narrows the categories and shows the match", viewport,
+    (await listed()).join() === "Mucarito" && (await page.getByRole("checkbox", { name: "Show Mucarito" }).isVisible()), (await listed()).join());
+  await search.fill("no such setting");
+  check("settings search says when nothing matches", viewport,
+    (await listed()).length === 0 && (await rail.getByRole("status").innerText()).includes("No settings match") && (await page.locator(".settings-pane:visible").count()) === 0);
+  await search.fill("");
+  check("clearing the settings search brings the chosen category back", viewport, (await listed()).length === 7 && (await pane("Retrieval").isVisible()));
+
+  await page.getByRole("combobox", { name: "Strategy" }).waitFor();
+  const first = rail.getByRole("button", { name: "Models", exact: true });
+  await first.focus();
+  await page.keyboard.press("Enter");
+  check("the keyboard opens a settings category, and focus stays on its button", viewport,
+    (await pane("Models").isVisible()) && (await first.getAttribute("aria-current")) === "true" && (await first.evaluate((el) => el === document.activeElement)));
+
+  const voice = rail.getByRole("button", { name: "Voice input", exact: true });
+  await voice.click();
+  const typed = pane("Voice input").getByRole("textbox").first();
+  await typed.fill("half-typed");
+  await first.click();
+  await voice.click();
+  check("text typed in one settings category survives a visit to another", viewport, (await typed.inputValue()) === "half-typed");
 }
 
 async function scenario(browser, base, viewport, contextOptions) {
@@ -598,34 +638,49 @@ async function scenario(browser, base, viewport, contextOptions) {
 
   await openNav();
   await openWorkspace(page, "Settings");
-  await page.getByText("What works offline").waitFor();
+  await page.getByRole("radio", { name: /openai_compatible_local/ }).waitFor();
   check("settings shows model choice and offline capabilities", viewport, (await page.getByRole("radio", { name: /openai_compatible_local/ }).count()) === 1);
   drawerStates.push(await drawerClosed());
   await shot(page, viewport, "16-settings");
-  axeRuns.push(await axe(page, viewport, "settings"));
+  // Every category is scanned, since only the chosen one is on screen.
+  // iOS zooms into fields under 16px on focus; touch targets need 44px (Apple HIG).
+  const sizes = () => {
+    const visible = (el) => {
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden";
+    };
+    const label = (el) => `${el.tagName.toLowerCase()}:${(el.getAttribute("aria-label") || el.textContent || el.name || "").trim().slice(0, 30)}`;
+    const fields = [...document.querySelectorAll("input, select, textarea")].filter(
+      (el) => visible(el) && !["checkbox", "radio", "file", "hidden"].includes(el.type),
+    );
+    const targets = [...document.querySelectorAll("button, select, input")].filter(
+      (el) => visible(el) && !["checkbox", "radio", "file", "hidden"].includes(el.type),
+    );
+    return {
+      fields: fields.length,
+      smallFonts: fields.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map(label),
+      targets: targets.length,
+      smallTargets: targets.filter((el) => el.getBoundingClientRect().height < 44).map(label),
+    };
+  };
+  const touch = { fields: 0, smallFonts: [], targets: 0, smallTargets: [] };
+  const wide = [];
+  const categories = await settingsCategories(page).getByRole("button").allInnerTexts();
+  for (const category of categories) {
+    await settingsCategories(page).getByRole("button", { name: category, exact: true }).click();
+    await page.getByRole("region", { name: category, exact: true }).waitFor();
+    if (category === "Access and offline") await page.getByText("What works offline").waitFor();
+    axeRuns.push(await axe(page, viewport, `settings: ${category}`));
+    const found = await page.evaluate(sizes);
+    for (const key of Object.keys(touch)) touch[key] = touch[key].concat?.(found[key]) ?? touch[key] + found[key];
+    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) wide.push(category);
+  }
+  check("every settings category opens, one at a time, without sideways overflow", viewport,
+    categories.length === 7 && wide.length === 0 && (await page.locator(".settings-pane:visible").count()) === 1, wide.join(", ") || categories.join(", "));
+  await settingsSearchChecks(page, viewport);
 
   if (viewport === "iphone") {
     check("navigation drawer closes after choosing a workspace", viewport, drawerStates.length === 5 && drawerStates.every(Boolean), JSON.stringify(drawerStates));
-    // iOS zooms into fields under 16px on focus; touch targets need 44px (Apple HIG).
-    const touch = await page.evaluate(() => {
-      const visible = (el) => {
-        const box = el.getBoundingClientRect();
-        return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden";
-      };
-      const label = (el) => `${el.tagName.toLowerCase()}:${(el.getAttribute("aria-label") || el.textContent || el.name || "").trim().slice(0, 30)}`;
-      const fields = [...document.querySelectorAll("input, select, textarea")].filter(
-        (el) => visible(el) && !["checkbox", "radio", "file", "hidden"].includes(el.type),
-      );
-      const targets = [...document.querySelectorAll("button, select, input")].filter(
-        (el) => visible(el) && !["checkbox", "radio", "file", "hidden"].includes(el.type),
-      );
-      return {
-        fields: fields.length,
-        smallFonts: fields.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map(label),
-        targets: targets.length,
-        smallTargets: targets.filter((el) => el.getBoundingClientRect().height < 44).map(label),
-      };
-    });
     check("form fields are at least 16px (no iOS focus zoom)", viewport, touch.fields > 0 && touch.smallFonts.length === 0, touch.smallFonts.join(", ") || `${touch.fields} fields`);
     check("touch targets are at least 44px tall", viewport, touch.targets > 0 && touch.smallTargets.length === 0, touch.smallTargets.join(", ") || `${touch.targets} targets`);
   }
@@ -861,7 +916,7 @@ async function launchTokenScenario(browser, viewport) {
     const relisted = page.waitForResponse((res) => new URL(res.url()).pathname === "/conversations");
     await page.reload();
     check("reload keeps the launch session authorized", viewport, (await relisted).status() === 200);
-    await openWorkspace(page, "Settings");
+    await openSettings(page, "Access and offline");
     const managed = await page.getByText("created a fresh token for this launch").isVisible().catch(() => false);
     const tokenField = await page.getByLabel("Token", { exact: true }).count();
     check("Settings shows the launch token as app-managed (no token field)", viewport, managed && tokenField === 0);
@@ -1266,7 +1321,7 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       await page.locator("#owl-options").getByRole("button", { name: "Hide companion" }).click();
       check("Hide companion hides the owl", viewport, await page.waitForFunction((selector) => document.querySelector(selector).hidden, OWL, { timeout: 3000 }).then(() => true, () => false));
       if (phone) await page.getByRole("button", { name: "Open navigation" }).click();
-      await openWorkspace(page, "Settings");
+      await openSettings(page, "Mucarito");
       await page.getByRole("checkbox", { name: "Show Mucarito" }).check();
       const again = await owlAt(page, home);
       check("Settings, scrolled to its switch, shows the owl on its perch again", viewport, again?.ok, JSON.stringify(again));
@@ -1476,9 +1531,9 @@ async function deviceOfflineScenario(browser, base, viewport, profile) {
       window.__mucaroOffline = offline;
       window.dispatchEvent(new Event(offline ? "offline" : "online"));
     }, value);
-    const openSettings = async () => {
+    const openOffline = async () => {
       if (viewport.includes("iphone")) await page.getByRole("button", { name: "Open navigation" }).click();
-      await openWorkspace(page, "Settings");
+      await openSettings(page, "Access and offline");
       await page.getByText("What works offline").waitFor();
     };
     const openChat = async () => {
@@ -1499,7 +1554,7 @@ async function deviceOfflineScenario(browser, base, viewport, profile) {
       const options = JSON.parse((await sent).postData() || "{}").options || {};
       check("a local answer still completes while offline, and the message says the device is offline (TGT-019)", viewport,
         options.system_offline === true, JSON.stringify({ system_offline: options.system_offline }));
-      await openSettings();
+      await openOffline();
       const unavailable = await page.locator('[data-state="UNAVAILABLE_OFFLINE"]').count();
       const needsNetworkOffline = await page.locator(".offline-list").getByText("Needs network", { exact: true }).count();
       const statusOffline = await page.getByTestId("offline-status").innerText();
@@ -2415,7 +2470,7 @@ async function lanScenario(browser, address) {
         const opened = await appears(linkPage.locator("#composer-input"), { timeout: 15000 });
         check("the phone link with the token in its fragment opens the app (M7)", "iphone", opened && !linkPage.url().includes("token="), `opened: ${opened}, address bar: ${linkPage.url().replace(token, "<token>")}`);
         await linkPage.getByRole("button", { name: "Open navigation" }).click();
-        await openWorkspace(linkPage, "Settings");
+        await openSettings(linkPage, "Access and offline");
         const warned = await appears(cleartextNotice(linkPage));
         check("Settings says a network connection over http is not encrypted (M7)", "iphone", warned);
         await shot(linkPage, "iphone", "21-cleartext-notice");
