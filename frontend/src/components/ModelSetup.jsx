@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api.js";
+import { autoLocalModel, isAutoLocal } from "../autoLocalModel.js";
 
 const LOCAL = "openai_compatible_local";
 const REMOTE = "openai_compatible_remote";
@@ -87,6 +88,9 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
   const hasModels = isServer || isEngine;
   const remote = row?.locality === "remote";
   const chosen = value.model_name || "";
+  const autoLocal = isAutoLocal(value);
+  // What "Automatic" means here: the model the service says it will use, which is not always the first one listed.
+  const automatic = row?.resolved_model || installed[0];
   const known = !chosen || installed.some((name) => name.toLowerCase() === chosen.toLowerCase());
 
   function choose(name) {
@@ -129,7 +133,7 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
   if (row) {
     const blocking = (row.warnings || []).filter((code) => !/_MODEL_AUTO_SELECTED:|_CLEARTEXT_HTTP$|_MODEL_NOT_INSTALLED:/.test(code));
     if (hasModels && server?.reachable && (chosen ? known : installed.length > 0)) {
-      state = { ok: true, text: `Ready · ${chosen || installed[0]}` };
+      state = { ok: true, text: `Ready · ${chosen || automatic}` };
     } else if (hasModels && server?.reachable && chosen && !known) {
       state = { ok: false, text: isEngine ? `The model “${chosen}” is not in the model store.` : `The model “${chosen}” is not on this server.` };
     } else if (row.status === "MODEL_PROVIDER_READY") {
@@ -145,6 +149,16 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
       <legend>{legend}</legend>
       {error && <p className="error-card" role="alert">{error.status}: {error.message}</p>}
       {!providers && !error && <p className="muted small">Checking available models…</p>}
+      {providers && (
+        <div className="model-auto-local">
+          <button type="button" className="secondary-button" aria-pressed={autoLocal} aria-describedby={`${id}-auto-local`} onClick={() => { setError(null); onChange(autoLocalModel()); }}>
+            Automatic, local only
+          </button>
+          <p id={`${id}-auto-local`} className="muted small">
+            Mucaro picks an installed model that runs on this device. It never uses a remote model and never downloads one; if no local model can answer, the message fails and says why.
+          </p>
+        </div>
+      )}
       {providers && (
         <div className="model-choices" role="radiogroup" aria-label="Model provider">
           {ORDER.filter((name) => providers.some((item) => item.name === name)).map((name) => (
@@ -190,7 +204,7 @@ export function ModelSetup({ value, onChange, announce = () => {}, legend = "Mod
           <span>Model</span>
           {installed.length > 0 ? (
             <select value={known ? installed.find((name) => name.toLowerCase() === chosen.toLowerCase()) || "" : "__other"} onChange={(event) => onChange({ ...value, model_name: event.target.value || null })}>
-              <option value="">Automatic — {installed[0]}</option>
+              <option value="">Automatic — {automatic}</option>
               {installed.map((name) => <option key={name} value={name}>{name}</option>)}
               {!known && <option value="__other" disabled>{chosen} ({isEngine ? "not in the model store" : "not on this server"})</option>}
             </select>
@@ -265,6 +279,7 @@ export const modelOf = (options) => {
 export function modelLabel(model) {
   if (!model?.model_provider) return null;
   if (model.model_provider === "mock") return "no model (quotes sources)";
+  if (isAutoLocal(model)) return "automatic (local only)";
   const kind = model.model_provider === LOCAL ? "local" : model.model_provider === REMOTE ? "remote server" : model.model_provider === ENGINE ? "built-in engine" : model.model_provider;
   return model.model_name ? `${model.model_name} (${kind})` : `automatic (${kind})`;
 }

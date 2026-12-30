@@ -1469,6 +1469,34 @@ async function modelAttributionScenario(browser) {
   }
 }
 
+// "Automatic, local only": the choice is one button, the message carries it whatever the saved defaults say, and with
+// no local model installed the message fails with a reason instead of going to a remote model or quoting sources.
+async function autoLocalScenario(browser, base, viewport, profile) {
+  await guarded("automatic local model", viewport, async () => {
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      const auto = page.getByRole("button", { name: "Automatic, local only" });
+      await auto.waitFor();
+      check("automatic local choice starts unpressed", viewport, (await auto.getAttribute("aria-pressed")) === "false");
+      await auto.focus();
+      await page.keyboard.press("Enter");
+      check("the keyboard chooses the automatic local model", viewport, (await auto.getAttribute("aria-pressed")) === "true");
+      const sent = page.waitForRequest((req) => req.method() === "POST" && /\/conversations\/[^/]+\/messages$/.test(new URL(req.url()).pathname));
+      await ask(page, "How does source lineage work?", "FAILED");
+      const options = JSON.parse((await sent).postData() || "{}").options || {};
+      check("an automatic local message allows no remote model and no source-only fallback", viewport,
+        options.model_provider === "builtin_engine" && !options.model_name && options.allow_live === false && options.allow_mock_fallback === false, JSON.stringify(options));
+      check("with no local model the message fails with a reason and no answer", viewport,
+        (await lastRun(page).locator(".assistant-bubble").count()) === 0 && (await lastRun(page).getByRole("alert").count()) === 1);
+      await shot(page, viewport, "auto-local");
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 // TGT-019: when the device reports no network, the app says so, keeps local work running, sends the fact with each
 // message (remote models are then refused at once rather than timing out), and Settings marks network-only items as
 // unavailable offline. navigator.onLine is overridden because emulating offline in the browser would also cut the
@@ -2868,6 +2896,8 @@ try {
     await memoryContextScenario(browser, base, "memory-desktop", desktopProfile());
     await memoryContextScenario(browser, base, "memory-iphone", iphoneProfile());
     await modelAttributionScenario(browser);
+    await autoLocalScenario(browser, base, "auto-local-desktop", desktopProfile());
+    await autoLocalScenario(browser, base, "auto-local-iphone", iphoneProfile());
     await specializedWorkspacesScenario(browser, base, "workspaces-desktop", desktopProfile(), axeResults);
     await specializedWorkspacesScenario(browser, base, "workspaces-iphone", iphoneProfile());
     await deviceOfflineScenario(browser, base, "offline-desktop", desktopProfile());

@@ -119,6 +119,10 @@ another server, Claude, or no model. For a model server, enter its address, choo
 chat's **Model** button); Settings holds the default for new chats. The server address and
 any API key are saved on the computer that runs Mucaro; the key is never shown again.
 
+**Automatic, local only** lets Mucaro pick an installed model that runs on this device. It never uses
+a remote model, even if one was allowed before, and never downloads one. If no local model can
+answer, the message fails and says why.
+
 With **Let the model propose actions** on (the default for model servers), the chat's model can
 ask to run an action: check the library, search the web, fetch a page, or read a git
 repository on this computer. It can only ask. Each request appears as a card with **Allow once**

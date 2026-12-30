@@ -1724,6 +1724,11 @@ html {
   gap: 6px;
 }
 
+.model-auto-local [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .model-server {
   display: flex;
   flex-wrap: wrap;

@@ -8,6 +8,7 @@ import { EvidencePanel } from "./EvidencePanel.jsx";
 import { ExecutionEntryCard } from "./ExecutionEntryCard.jsx";
 import { NextVectorPicker } from "./NextVectorPicker.jsx";
 import { EditableMessage } from "./MessageActions.jsx";
+import { modelSendOptions } from "../autoLocalModel.js";
 import { ModelSetup, modelLabel, modelOf } from "./ModelSetup.jsx";
 import { RepoSetup, repoLabel } from "./RepoSetup.jsx";
 import { RunBlock } from "./RunBlock.jsx";
@@ -337,7 +338,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
       const attachmentIds = [];
       for (const file of files) attachmentIds.push((await api.uploadAttachment(id, file)).attachment.attachment_id);
       const key = suppliedIdempotencyKey || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, attachment_ids: attachmentIds, options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() } });
+      const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, attachment_ids: attachmentIds, options: { ...modelSendOptions(defaultOptions, chatModel), system_offline: !isDeviceOnline() } });
       // Switch to a new conversation only after its first run exists, so the reload sees and follows it.
       if (creating) onConversationCreated(id);
       else {
