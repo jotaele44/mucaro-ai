@@ -199,6 +199,15 @@ async function scenario(browser, base, viewport, contextOptions) {
   const citations = lastRun(page).getByRole("button", { name: /open citation from/i });
   check("answer completes with citations", viewport, (await citations.count()) > 0, `${await citations.count()} citations`);
   check("answer text rendered", viewport, (await lastRun(page).locator(".assistant-bubble").count()) === 1);
+  const sourceOnly = lastRun(page).getByTestId("source-only-answer"); // this service has no model, so every answer is quoted text
+  check("an answer no model wrote is labelled as not a model reply", viewport, (await sourceOnly.count()) === 1 && /Not a model reply/.test(await sourceOnly.innerText()));
+  // On a phone the next-vector picker fills the feed, so neither the answer nor its label is in view until it is scrolled.
+  if (viewport === "desktop") {
+    check("that label is in view when the answer lands", viewport, await sourceOnly.evaluate((el) => {
+      const [box, feed] = [el, el.closest(".feed")].map((node) => node.getBoundingClientRect());
+      return box.top >= feed.top && box.bottom <= feed.bottom;
+    }));
+  }
   await shot(page, viewport, "02-answer");
   axeRuns.push(await axe(page, viewport, "answer"));
 
@@ -1458,6 +1467,34 @@ async function modelAttributionScenario(browser) {
     modelBackend.kill("SIGTERM");
     scripted.close();
   }
+}
+
+// "Automatic, local only": the choice is one button, the message carries it whatever the saved defaults say, and with
+// no local model installed the message fails with a reason instead of going to a remote model or quoting sources.
+async function autoLocalScenario(browser, base, viewport, profile) {
+  await guarded("automatic local model", viewport, async () => {
+    const context = await browser.newContext({ ...profile, baseURL: base });
+    const page = await context.newPage();
+    try {
+      await page.goto("/");
+      const auto = page.getByRole("button", { name: "Automatic, local only" });
+      await auto.waitFor();
+      check("automatic local choice starts unpressed", viewport, (await auto.getAttribute("aria-pressed")) === "false");
+      await auto.focus();
+      await page.keyboard.press("Enter");
+      check("the keyboard chooses the automatic local model", viewport, (await auto.getAttribute("aria-pressed")) === "true");
+      const sent = page.waitForRequest((req) => req.method() === "POST" && /\/conversations\/[^/]+\/messages$/.test(new URL(req.url()).pathname));
+      await ask(page, "How does source lineage work?", "FAILED");
+      const options = JSON.parse((await sent).postData() || "{}").options || {};
+      check("an automatic local message allows no remote model and no source-only fallback", viewport,
+        options.model_provider === "builtin_engine" && !options.model_name && options.allow_live === false && options.allow_mock_fallback === false, JSON.stringify(options));
+      check("with no local model the message fails with a reason and no answer", viewport,
+        (await lastRun(page).locator(".assistant-bubble").count()) === 0 && (await lastRun(page).getByRole("alert").count()) === 1);
+      await shot(page, viewport, "auto-local");
+    } finally {
+      await context.close();
+    }
+  });
 }
 
 // TGT-019: when the device reports no network, the app says so, keeps local work running, sends the fact with each
@@ -2859,6 +2896,8 @@ try {
     await memoryContextScenario(browser, base, "memory-desktop", desktopProfile());
     await memoryContextScenario(browser, base, "memory-iphone", iphoneProfile());
     await modelAttributionScenario(browser);
+    await autoLocalScenario(browser, base, "auto-local-desktop", desktopProfile());
+    await autoLocalScenario(browser, base, "auto-local-iphone", iphoneProfile());
     await specializedWorkspacesScenario(browser, base, "workspaces-desktop", desktopProfile(), axeResults);
     await specializedWorkspacesScenario(browser, base, "workspaces-iphone", iphoneProfile());
     await deviceOfflineScenario(browser, base, "offline-desktop", desktopProfile());

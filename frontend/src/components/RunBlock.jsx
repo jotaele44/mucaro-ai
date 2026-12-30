@@ -1,7 +1,7 @@
 import {ResponseIndicator} from "./ResponseIndicator.jsx";
 import React, { useEffect, useState } from "react";
 import { api, dataUrlOf } from "../api.js";
-import { STATE_LABEL, TERMINAL_STATES, toolSummaryLabel } from "../feed.js";
+import { STATE_LABEL, TERMINAL_STATES, noSourcesMessage, sourceOnlyLabel, toolSummaryLabel } from "../feed.js";
 import { answerRecords } from "../files.js";
 import { EditableMessage } from "./MessageActions.jsx";
 import { Sheet } from "./Sheet.jsx";
@@ -303,6 +303,7 @@ function Citations({ citations, onOpenCitation }) {
 export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, onOpenAgent, announce, messageEdits = {}, onEditMessage }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolLabel = toolSummaryLabel(view.calls);
+  const sourceOnly = sourceOnlyLabel(view);
   const planSteps = view.plan?.steps || [];
   const userMessageKey = `run:${view.runId}:user`;
   const assistantMessageKey = `run:${view.runId}:assistant`;
@@ -405,6 +406,8 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, onOpen
             />
           </div>
         )}
+        {/* Under the answer: the feed rests at its end, where a label above a long answer would be out of sight. */}
+        {sourceOnly && <p className="notice" role="note" data-testid="source-only-answer">{sourceOnly}</p>}
         <ResponseIndicator view={view} />
         <Citations citations={view.citations} onOpenCitation={onOpenCitation} />
         {view.answer && <AnswerContext context={view.context} onOpenMemory={onOpenMemory} />}
@@ -418,7 +421,7 @@ export function RunBlock({ view, onChanged, onOpenCitation, onOpenMemory, onOpen
                 : ATTACHMENT_NOTICES[warning.status]
                 ? ATTACHMENT_NOTICES[warning.status]
                 : warning.status === "WARN_NO_SOURCES_USED"
-                ? "No sources used: nothing in your local library matched this message, so this reply is the model's own and is not cited."
+                ? noSourcesMessage(view)
                 : warning.status === "WARN_NARRATION_CONTRADICTS_RECORDS"
                 ? `Check the actions above: this answer describes ${(warning.conflicts || []).map((item) => String(item.claim || "").toLowerCase().replace(/_/g, " ")).join(", ") || "actions"} that the records do not show as done. The action records are what happened.`
                 : warning.status === "WARN_NEXT_VECTOR_NOT_OFFERED"

@@ -144,6 +144,28 @@ export function deriveRun(run, events) {
   return view;
 }
 
+/** The provider that actually answered, from the finished run's own record; null while it runs or when not recorded. */
+export function answeringProvider(view) {
+  return view?.final?.context_usage?.model?.provider || null;
+}
+
+/** A label for an answer no language model wrote (the built-in "mock" answerer), or null when a model may have. */
+export function sourceOnlyLabel(view) {
+  if (!view?.answer || answeringProvider(view) !== "mock") return null;
+  return view.citations?.length > 0
+    ? "Not a model reply. No language model answered; this is text quoted from your sources."
+    : "Not a model reply. No language model answered; this is a built-in message.";
+}
+
+/** What "no sources used" means for this answer. Only an answer known to come from a model is called the model's own. */
+export function noSourcesMessage(view) {
+  const base = "No sources used: nothing in your local library matched this message";
+  const provider = answeringProvider(view);
+  if (provider === "mock") return `${base}.`;
+  if (!provider) return `${base}, so this reply is not cited.`;
+  return `${base}, so this reply is the model's own and is not cited.`;
+}
+
 export function toolCounts(calls) {
   const counts = { total: 0, executed: 0, failed: 0, denied: 0, cancelled: 0, running: 0, pending: 0 };
   for (const call of calls.values()) {
