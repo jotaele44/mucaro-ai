@@ -3,8 +3,10 @@
 Moved verbatim from create_app; registered in the original order by main.create_app."""
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from ..auth import client_is_remote
 from ..governance_audit import list_governance_events
 from ..main import api_error
 from ..memory import (
@@ -17,6 +19,13 @@ from ..memory import (
 )
 from ..models import MemoryCreateRequest, MemoryUpdateRequest, ToolCallRequest, ToolDecisionRequest
 from ..permission_leases import verify_permission_lease_audit_chain
+from ..personalization import (
+    MAX_INSTRUCTIONS_CHARS,
+    PersonalizationError,
+    RevisionConflict,
+    read_instructions,
+    save_instructions,
+)
 from ..tools import (
     ToolRuntimeError,
     approve_tool_call,
@@ -33,10 +42,42 @@ from ..tools import (
 from ._context import RouteContext
 
 
+class CustomInstructionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    instructions: str = Field(max_length=MAX_INSTRUCTIONS_CHARS)
+    enabled: StrictBool
+    expected_revision: StrictInt = Field(ge=0)
+
+
 def register(app: FastAPI, ctx: RouteContext) -> None:
     cfg = ctx.cfg
     require_auth = ctx.require_auth
     resume_for_tool_call = ctx.resume_for_tool_call
+
+    def require_local_client(request: Request) -> None:
+        # Custom instructions are read and changed on this computer only, never from a phone or another computer,
+        # even one that holds the access token.
+        if client_is_remote(request.scope):
+            raise api_error("ERROR_CUSTOM_INSTRUCTIONS_LOCAL_ONLY", "Edit custom instructions on this computer.", status_code=403)
+
+    @app.get("/memory/custom-instructions")
+    def custom_instructions(request: Request, _auth: dict = Depends(require_auth)) -> dict:
+        require_local_client(request)
+        try:
+            return read_instructions(cfg)
+        except PersonalizationError as exc:
+            raise api_error("ERROR_CUSTOM_INSTRUCTIONS_READ", str(exc), status_code=409) from exc
+
+    @app.put("/memory/custom-instructions")
+    def update_custom_instructions(req: CustomInstructionsRequest, request: Request, _auth: dict = Depends(require_auth)) -> dict:
+        require_local_client(request)
+        try:
+            return save_instructions(req.instructions, req.enabled, req.expected_revision, cfg)
+        except RevisionConflict as exc:
+            raise api_error("ERROR_CUSTOM_INSTRUCTIONS_REVISION_CONFLICT", str(exc), status_code=409) from exc
+        except PersonalizationError as exc:
+            raise api_error("ERROR_CUSTOM_INSTRUCTIONS_SAVE", str(exc), status_code=400) from exc
+
     @app.get("/memory")
     def memory() -> dict:
         return list_memory_items(cfg)
