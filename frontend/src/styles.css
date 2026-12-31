@@ -1556,6 +1556,63 @@ details summary {
   font-family: var(--mono);
 }
 
+/* ---------- settings categories ---------- */
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.settings-rail {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+}
+
+.settings-categories {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.settings-categories button {
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-categories button:hover {
+  background: var(--surface-2);
+}
+
+.settings-categories button[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.settings-content {
+  min-width: 0;
+}
+
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-pane[hidden] {
+  display: none;
+}
+
 /* ---------- phone widths (F01) ---------- */
 
 @media (max-width: 760px) {
@@ -1629,6 +1686,18 @@ details summary {
 
   .user-bubble {
     max-width: 92%;
+  }
+
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-rail {
+    position: static;
+  }
+
+  .settings-categories {
+    flex-flow: row wrap;
   }
 }
 

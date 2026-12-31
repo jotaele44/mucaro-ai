@@ -173,7 +173,7 @@ when the tamper-evident audit record confirms it ran. Tasks advance only while M
 
 **Mucarito and Home.** Mucarito, the owl, perches beside the Múcaro AI brand and flies to the
 Mucarito Agent header when you open that page. Click it for a greeting; Shift+F10 on it opens its
-menu. **Hide companion** there hides it, and **Settings → Show Mucarito** brings it back. The brand
+menu. **Hide companion** there hides it, and **Settings → Mucarito → Show Mucarito** brings it back. The brand
 itself is the button that opens Home. The app still starts in Chat.
 
 **Scheduled tasks.** In **Mucarito Agent → Automations**, a schedule sends a message to its own
