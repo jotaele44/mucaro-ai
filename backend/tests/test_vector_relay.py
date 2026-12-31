@@ -8,10 +8,12 @@ mechanism. They are not evidence that a live model writes the block (VIDEO_VECTO
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import model_router, work_runs
+from backend.app import agent_loop, model_router, work_runs
 from backend.app.conversations import create_conversation, delete_conversation
 from backend.app.ingestion import ingest_file
 from backend.app.main import create_app
@@ -26,6 +28,9 @@ from backend.app.work_runs import (
     stop_run,
     stream_run_events,
     submit_message,
+    edit_queued_run,
+    retry_run,
+    start_next_vector,
 )
 from backend.tests.test_api import make_settings
 
@@ -202,7 +207,6 @@ def test_a_proposal_never_submits_or_queues_a_run(cfg, conversation, scripted_mo
 def test_relaying_the_suggestion_runs_ask_first_and_yields_the_next_proposal(cfg, conversation, scripted_model):
     first = _ask(conversation, "How does source lineage work?", cfg)
     suggestion = _events(first["run_id"], cfg, "next_vector")[0]["data"]["suggestion"]
-    assert suggestion["prompt"].endswith(RELAY_FORMAT_INSTRUCTION)
 
     scripted_model["block"] = BLOCK.replace("VERIFY SOURCE LINEAGE CHUNK IDENTITY", "CLOSE SOURCE LINEAGE CHUNK IDENTITY")
     second = _ask(conversation, suggestion["prompt"], cfg, mode="ask", idempotency_key="relay-1")
@@ -330,3 +334,171 @@ def test_api_lists_every_conversation_with_its_activity(cfg, scripted_model):
     assert proposal["suggestion"]["id"] == "proposed"
     # Reading the list is not a mutation: it needs no token and changes no run.
     assert len(client.get(f"/conversations/{busy}/runs").json()["runs"]) == 1
+
+
+# --- the standing instruction: every chat turn asks for a vector ----------------------------------
+
+
+def test_chat_prompts_carry_the_instruction_only_when_asked():
+    chunk = [{"chunk_id": "chk_1", "source_id": "src_1", "text": "x"}]
+    for args in (("q", chunk, [], [], False), ("q", [], [], [], True)):
+        assert RELAY_FORMAT_INSTRUCTION not in model_router._build_prompt(*args)[0]
+        system, user = model_router._build_prompt(*args, RELAY_FORMAT_INSTRUCTION)
+        assert system.endswith(RELAY_FORMAT_INSTRUCTION) and RELAY_FORMAT_INSTRUCTION not in user
+    context = {"retrieved_chunks": [], "conversation_context": [], "memory_context": [], "transcript": []}
+    assert RELAY_FORMAT_INSTRUCTION not in agent_loop.build_messages("q", **context)[0]["content"]
+    assert agent_loop.build_messages("q", **context, closing_instruction=RELAY_FORMAT_INSTRUCTION)[0]["content"].endswith(RELAY_FORMAT_INSTRUCTION)
+    assert RELAY_FORMAT_INSTRUCTION not in agent_loop.build_subagent_messages("task", transcript=[])[0]["content"]
+
+
+@pytest.mark.parametrize("provider", ["_local_answer", "_remote_answer", "_engine_answer", "_anthropic_answer"])
+def test_the_instruction_reaches_every_live_provider(cfg, conversation, monkeypatch, provider):
+    import inspect
+
+    assert "closing_instruction" in inspect.signature(getattr(model_router, provider)).parameters
+
+
+def test_a_first_typed_message_already_asks_for_a_vector(cfg, conversation, monkeypatch):
+    from backend.app import services
+
+    seen = {}
+    real = services.generate_answer
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(services, "generate_answer", spy)
+    _ask(conversation, "How does source lineage work?", cfg)
+    assert seen["closing_instruction"] == RELAY_FORMAT_INSTRUCTION
+
+
+# --- starting a vector by reference: the browser never sends the prompt ------------------------------
+
+PROCEED = """OBJECTIVE: VERIFY SOURCE LINEAGE CHUNK IDENTITY
+EXECUTE:
+  - RECOMPUTE THE SHA-256 SOURCE IDENTITY
+ALTERNATIVES:
+  - List every unresolved source lineage gap"""
+
+
+@pytest.fixture()
+def proposed(cfg, conversation, scripted_model, monkeypatch):
+    def set_objective(text):
+        scripted_model["block"] = None
+        real = getattr(set_objective, "real", None) or model_router._mock_answer
+        set_objective.real = real
+
+        def answer(query, chunks, **kwargs):
+            result = real(query, chunks, **kwargs)
+            block = PROCEED.replace("VERIFY SOURCE LINEAGE CHUNK IDENTITY", text)
+            result["answer"] += f"\n\nPROCEED WITH NEXT VECTOR IN CHAT:\n\n```yaml\n{block}\n```"
+            return result
+
+        monkeypatch.setattr(model_router, "_mock_answer", answer)
+
+    set_objective("VERIFY SOURCE LINEAGE CHUNK IDENTITY")
+    run = _ask(conversation, "How does source lineage work?", cfg)
+    proposal = _events(run["run_id"], cfg, "next_vector")[0]["data"]
+    set_objective("CLOSE SOURCE LINEAGE CHUNK IDENTITY")
+    return run, proposal
+
+
+def _start(conversation, run, proposal, cfg, **kwargs):
+    kwargs.setdefault("idempotency_key", "vector-key-1")
+    return start_next_vector(conversation, run["run_id"], proposal["vector_sha256"], cfg=cfg, **kwargs)
+
+
+def test_starting_by_reference_sends_the_stored_prompt_ask_first(cfg, conversation, proposed):
+    run, proposal = proposed
+    second = get_run(_start(conversation, run, proposal, cfg)["run"]["run_id"], cfg)
+    assert second["state"] == "COMPLETED" and second["mode"] == "ask"
+    assert second["prompt"] == proposal["suggestion"]["prompt"]
+    assert second["vector_ref"] == {
+        "source_run_id": run["run_id"], "vector_id": proposal["vector_id"], "vector_sha256": proposal["vector_sha256"],
+        "label": "VERIFY SOURCE LINEAGE CHUNK IDENTITY", "choice": "proposed",
+    }
+    assert list_tool_calls(cfg)["tool_calls"] == []
+    assert _events(second["run_id"], cfg, "next_vector")[0]["data"]["anchor"] == "CLOSE SOURCE LINEAGE CHUNK IDENTITY"
+
+
+def test_an_alternative_is_started_by_its_id(cfg, conversation, proposed):
+    run, proposal = proposed
+    second = _start(conversation, run, proposal, cfg, choice="alt_1")["run"]
+    assert second["prompt"] == proposal["alternatives"][0]["prompt"]
+    assert second["vector_ref"]["label"] == "List every unresolved source lineage gap" and second["vector_ref"]["choice"] == "alt_1"
+
+
+def test_a_double_tap_or_lost_reply_starts_one_run(cfg, conversation, proposed):
+    run, proposal = proposed
+    first = _start(conversation, run, proposal, cfg)
+    again = _start(conversation, run, proposal, cfg)
+    assert again["status"] == "RUN_DUPLICATE_RETURNED" and again["run"]["run_id"] == first["run"]["run_id"]
+    assert len(list_runs(conversation_id=conversation, cfg=cfg)["runs"]) == 2
+
+
+def _refused(status, *args, **kwargs):
+    with pytest.raises(work_runs.RunError) as caught:
+        _start(*args, **kwargs)
+    assert caught.value.status == status
+
+
+def test_only_the_shown_vector_of_the_latest_finished_run_can_start(cfg, conversation, proposed):
+    run, proposal = proposed
+    other = create_conversation("Other", cfg)["conversation_id"]
+    _refused("ERROR_NEXT_VECTOR_NOT_FOUND", other, run, proposal, cfg)
+    _refused("ERROR_NEXT_VECTOR_CHANGED", conversation, run, {"vector_sha256": "0" * 64}, cfg)
+    _refused("ERROR_NEXT_VECTOR_NOT_FOUND", conversation, run, proposal, cfg, choice="alt_3")
+    _ask(conversation, "What is a stable chunk id?", cfg)
+    _refused("ERROR_NEXT_VECTOR_STALE", conversation, run, proposal, cfg)
+
+
+def test_a_vector_does_not_start_while_the_chat_is_busy(cfg, conversation, proposed):
+    run, proposal = proposed
+    submit_message(conversation, "/status", cfg=cfg)  # parks on its approval
+    _refused("ERROR_RUN_CONFLICTING_ACTIVE", conversation, run, proposal, cfg)
+
+
+def test_a_cancelled_queued_message_does_not_block_the_shown_vector(cfg, conversation, proposed):
+    # The chat hides a message cancelled before it started, so the vector above it is still the one on screen.
+    run, proposal = proposed
+    parked = submit_message(conversation, "/status", cfg=cfg)["run"]
+    queued = submit_message(conversation, "Never sent", cfg=cfg)["run"]
+    stop_run(queued["run_id"], cfg=cfg)
+    stop_run(parked["run_id"], cfg=cfg)
+    _refused("ERROR_NEXT_VECTOR_STALE", conversation, run, proposal, cfg)  # the parked run did start
+    with sqlite3.connect(cfg.sqlite_path) as conn:
+        conn.execute("DELETE FROM work_runs WHERE run_id = ?", (parked["run_id"],))
+    assert _start(conversation, run, proposal, cfg)["run"]["vector_ref"]["source_run_id"] == run["run_id"]
+
+
+def test_a_stored_record_that_breaks_the_contract_is_not_started(cfg, conversation, proposed, monkeypatch):
+    run, proposal = proposed
+    monkeypatch.setattr(work_runs, "proposal_errors", lambda record: ["tampered"])
+    _refused("ERROR_NEXT_VECTOR_NOT_FOUND", conversation, run, proposal, cfg)
+
+
+def test_the_reference_survives_a_retry_and_is_dropped_by_an_edit(cfg, conversation):
+    ref = {"source_run_id": "wrun_a", "vector_id": "nvec_a", "vector_sha256": "0" * 64, "label": "A", "choice": "proposed"}
+    parked = submit_message(conversation, "/status", cfg=cfg)["run"]
+    queued = submit_message(conversation, "Vector text", vector_ref=ref, cfg=cfg)["run"]
+    assert queued["vector_ref"] == ref
+    edited = edit_queued_run(queued["run_id"], "My own words", expected_version=queued["version"], cfg=cfg)
+    assert "vector_ref" not in edited
+    cancelled = submit_message(conversation, "Vector text", vector_ref=ref, cfg=cfg)["run"]
+    stop_run(cancelled["run_id"], cfg=cfg)
+    assert retry_run(cancelled["run_id"], cfg)["run"]["vector_ref"] == ref
+    stop_run(parked["run_id"], cfg=cfg)
+
+
+def test_next_vector_route(cfg, conversation, proposed):
+    run, proposal = proposed
+    client = TestClient(create_app(cfg))
+    url = f"/conversations/{conversation}/next-vector"
+    body = {"run_id": run["run_id"], "vector_sha256": proposal["vector_sha256"], "idempotency_key": "route-key-1"}
+    assert client.post(url, json={**body, "prompt": "smuggled text"}).status_code == 422
+    assert client.post(url, json={**body, "vector_sha256": "0" * 64}).status_code == 409
+    assert client.post(url, json={**body, "run_id": "wrun_missing"}).status_code == 404
+    sent = client.post(url, json=body)
+    assert sent.status_code == 200 and sent.json()["run"]["vector_ref"]["label"] == proposal["anchor"]
+    assert client.post(url, json={**body, "idempotency_key": "route-key-2"}).status_code == 409

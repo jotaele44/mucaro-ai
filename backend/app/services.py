@@ -48,6 +48,7 @@ def answer_question(
     allow_ungrounded: bool = False,
     answer_override: dict[str, Any] | None = None,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> dict[str, Any]:
     """Answer from local sources.
 
@@ -212,6 +213,7 @@ def answer_question(
                 cfg=cfg,
                 **({"ungrounded": True} if ungrounded else {}),
                 **({"attachments": attachments} if attachments else {}),
+                **({"closing_instruction": closing_instruction} if closing_instruction else {}),
             )
         except ModelProviderError as exc:
             # Once text reaches the caller, another attempt would duplicate user-visible output.

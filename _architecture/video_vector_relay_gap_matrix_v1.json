@@ -55,10 +55,10 @@
       "certification_state": "OPEN",
       "evidence": [
         "backend/app/next_vector.py",
-        "frontend/src/nextVectorOptions.js",
+        "backend/app/work_runs.py",
         "backend/tests/test_next_vector.py"
       ],
-      "gap": "The reply-format contract travels in relayed prompts only (the four deterministic choices and the proposed vector). A first typed message does not carry it, no conversation-level contract reaches the system prompt, the built-in mock answerer never writes a block, and no local, remote or Anthropic model has been run against the contract."
+      "gap": "The reply-format contract is in the system prompt of every chat turn, including a first typed message. The built-in mock answerer never writes a block, and no local, remote or Anthropic model has been run against the contract."
     },
     {
       "id": "VRL-003",
@@ -84,7 +84,7 @@
         "frontend/src/components/ChatView.jsx",
         "backend/tests/test_vector_relay.py"
       ],
-      "gap": "One Start sends the proposed vector as the next message in ask-first mode, with the exact text shown beforehand. That message is the block inside a fixed provenance line and the reply-format contract, not the bare block; pasting the copied block sends it bare. The relay exists on the conversation run bus only: the CLI `conversations ask` command and POST /conversations/{id}/ask produce no proposals."
+      "gap": "One tap starts the proposed vector as the next message in ask-first mode, by reference to the stored record; its exact text can be read before and after. That message is the block inside a fixed provenance line and an execution note, not the bare block; pasting the copied block sends it bare. The relay exists on the conversation run bus only: the CLI `conversations ask` command and POST /conversations/{id}/ask produce no proposals."
     },
     {
       "id": "VRL-005",
@@ -203,7 +203,7 @@
         "backend/app/context_state.py",
         "backend/app/model_router.py"
       ],
-      "gap": "Each proposal carries the SHA-256 of its text and the run that wrote it, and each answer trace is exported by run. There is no per-conversation ledger of frozen baselines that a vector can name or that checks a preserve-exact-hash step, and a relayed run is not linked to the proposal it started from. The model receives a compacted summary plus at most 8 recent turns, each cut to 320 characters, so a long relay depends on the block itself to carry state."
+      "gap": "Each proposal carries the SHA-256 of its text and the run that wrote it, and each answer trace is exported by run. There is no per-conversation ledger of frozen baselines that a vector can name or that checks a preserve-exact-hash step. A run started by reference records the source run, vector id and SHA-256. The model receives a compacted summary plus at most 8 recent turns, each cut to 320 characters, so a long relay depends on the block itself to carry state."
     },
     {
       "id": "VRL-014",

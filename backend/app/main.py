@@ -181,10 +181,11 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             resume_waiting_run(run_id, cfg)
 
     def run_error(exc: RunError) -> HTTPException:
-        not_found = exc.status in {"ERROR_RUN_NOT_FOUND", "ERROR_CONVERSATION_NOT_FOUND"}
+        not_found = exc.status in {"ERROR_RUN_NOT_FOUND", "ERROR_CONVERSATION_NOT_FOUND", "ERROR_NEXT_VECTOR_NOT_FOUND"}
         conflict = exc.status in {
             "ERROR_RUN_VERSION_CONFLICT", "ERROR_RUN_NOT_QUEUED", "ERROR_RUN_ALREADY_FINISHED", "ERROR_RUN_NOT_STARTED",
             "ERROR_RUN_STOPPING", "ERROR_RUN_NOT_PAUSED", "ERROR_RUN_NOT_RETRYABLE",
+            "ERROR_RUN_CONFLICTING_ACTIVE", "ERROR_NEXT_VECTOR_CHANGED", "ERROR_NEXT_VECTOR_STALE",
         }
         return api_error(exc.status, exc.detail, status_code=404 if not_found else 409 if conflict else 400)
 

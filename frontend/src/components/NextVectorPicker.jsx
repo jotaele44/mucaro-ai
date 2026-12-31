@@ -1,68 +1,53 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { copyFailureMessage, copyText } from "../clipboard.js";
-import { PROPOSED_ID, contextualNextVectorOptions, relayOptions } from "../nextVectorOptions.js";
+import { vectorChoices } from "../nextVectorOptions.js";
+
+const newKey = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 /**
- * User-controlled follow-up choice. Selection has no side effects.
- * Start sends a single prompt through ChatView's canonical send() and work_runs.
+ * One-tap next steps under a finished reply: the vector the model wrote is the main button and its predicted
+ * alternatives sit beside it. A tap sends that one step, ask-first; nothing is sent without a tap.
  *
- * `proposal` is the finished run's `next_vector` event, if it produced one: the vector the model wrote at the
- * end of its answer. It is offered first, with its exact prompt, and is still only sent by Start.
+ * `proposal` is the finished run's `next_vector` event, if it produced one. A flagged proposal takes a second,
+ * separate tap, after its reason and exact text are on screen. The parent gives each finished run its own key.
  */
-export function NextVectorPicker({ request, proposal = null, suggestions = null, onStart, announce, disabled = false }) {
-  const relay = useMemo(() => {
-    if (suggestions != null) return { options: contextualNextVectorOptions(request, suggestions), proposed: null, initial: "continue" };
-    return relayOptions(request, proposal);
-  }, [request, proposal, suggestions]);
-  const { options, proposed } = relay;
-  const initial = options.some((item) => item.id === relay.initial) ? relay.initial : options[0]?.id;
-  const [selected, setSelected] = useState(initial);
-  const [busy, setBusy] = useState(false);
+export function NextVectorPicker({ request, proposal = null, onStart, announce, disabled = false }) {
+  const { primary, predicted, more, proposed } = useMemo(() => vectorChoices(request, proposal), [request, proposal]);
+  const [sending, setSending] = useState(null);
+  const [review, setReview] = useState(null);
+  const [error, setError] = useState(null);
+  const [copied, setCopied] = useState(false);
   const submitting = useRef(false);
   const pendingRetry = useRef(null);
-  const [error, setError] = useState(null);
-  const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
   const copiedTimer = useRef(null);
-  useEffect(() => {
-    setSelected(initial);
-    submitting.current = false;
-    pendingRetry.current = null;
-    setBusy(false);
-    setError(null);
-    setExpanded(false);
-    setCopied(false);
-  }, [request, initial, proposed?.text]);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
-  if (!options.length) return null;
-  const option = options.find((item) => item.id === selected);
-  async function start(event) {
-    event.preventDefault();
-    if (!option || busy || submitting.current || disabled) return;
-    submitting.current = true;
-    setBusy(true);
+  if (!primary) return null;
+  const blocked = Boolean(sending) || disabled;
+
+  async function start(choice) {
+    if (submitting.current || disabled) return;
+    submitting.current = true; // set at once: a second click in the same task must not send again
+    setSending(choice.id);
     setError(null);
-    // Preserve the same request identity after an ambiguous transport failure.
-    // A changed selection/prompt represents a different user intent.
-    if (!pendingRetry.current || pendingRetry.current.prompt !== option.prompt) {
-      pendingRetry.current = {
-        prompt: option.prompt,
-        key: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      };
-    }
+    // A retry of the same choice after a lost reply keeps its key, so the service returns the first run.
+    if (pendingRetry.current?.id !== choice.id) pendingRetry.current = { id: choice.id, key: newKey() };
     try {
-      // Replays of an accepted-but-unacknowledged POST reuse the same key.
-      await onStart(option.prompt, pendingRetry.current.key);
-      pendingRetry.current = null;
+      await onStart(choice, pendingRetry.current.key);
     } catch (err) {
-      setError(err?.message || "The selected prompt could not be submitted.");
+      setError(err?.message || "The next step could not be started.");
     } finally {
       submitting.current = false;
-      setBusy(false);
+      setSending(null);
     }
+  }
+
+  function tap(choice) {
+    if (choice.ref && proposed.needsReview) setReview(choice);
+    else start(choice);
   }
 
   async function copyVector() {
@@ -74,56 +59,53 @@ export function NextVectorPicker({ request, proposal = null, suggestions = null,
     copiedTimer.current = setTimeout(() => setCopied(false), 1500);
   }
 
+  const chip = (choice) => (
+    <button key={choice.id} type="button" className="next-vector-chip" disabled={blocked} onClick={() => tap(choice)}>
+      {sending === choice.id ? "Starting…" : choice.label}
+    </button>
+  );
+
   return (
-    <form className="next-vector-picker panel" onSubmit={start} aria-label="Suggested next steps">
-      <fieldset disabled={busy || disabled}>
-        <legend>Choose the next vector</legend>
-        <p className="muted small">Select an option, then start it. Selecting alone does not send a message or authorize tools.</p>
-        {options.map((item) => (
-          <label className={`next-vector-option${item.id === PROPOSED_ID ? " next-vector-proposed" : ""}`} key={item.id}>
-            <input
-              type="radio"
-              name="next-vector"
-              value={item.id}
-              checked={selected === item.id}
-              onChange={() => setSelected(item.id)}
-            />
-            <span>{item.label}</span>
-          </label>
-        ))}
-      </fieldset>
-      {proposed && (
-        <div className="next-vector-provenance" data-selected={selected === PROPOSED_ID}>
-          <p className="muted small">
-            The first option is the vector the model wrote at the end of its answer{proposed.author ? ` (${proposed.author})` : ""}. It is a
-            proposal, not an instruction: starting it sends the exact prompt below as your next message, and actions still ask first.
-            {proposed.readNetwork && " This run read web content, so the vector reflects the model's reading of it."}
+    <section className="next-vector-picker" aria-label="Suggested next steps">
+      <button type="button" className="primary-button next-vector-run" disabled={blocked || review?.id === primary.id} onClick={() => tap(primary)}>
+        <span>{sending === primary.id ? "Starting…" : proposed ? "Run next vector" : "Continue"}</span>
+        <span className="next-vector-label">{primary.label}</span>
+      </button>
+      {review && (
+        <div className="notice next-vector-review" role="alert">
+          <p>
+            Read this vector before running it{proposed.reviewReasons.length > 0 && `: ${proposed.reviewReasons.join("; ")}`}.
           </p>
-          {proposed.gateSummary && (
-            <p className="muted small">Gates as the model states them, not verified: {proposed.gateSummary}.</p>
-          )}
-          {proposed.reviewReasons.length > 0 && (
-            <p className="notice small" role="note">
-              Read the proposed vector before starting it: {proposed.reviewReasons.join("; ")}. It is not selected by default.
-            </p>
-          )}
+          <pre className="next-vector-prompt" tabIndex={0} aria-label="Exact prompt that will be sent">{review.prompt}</pre>
+          <div className="next-vector-chips">
+            <button type="button" className="primary-button" disabled={blocked} onClick={() => start(review)}>Run it anyway</button>
+            <button type="button" className="ghost-button" disabled={blocked} onClick={() => setReview(null)}>Cancel</button>
+          </div>
         </div>
       )}
-      <div className="next-vector-tools">
-        <button type="button" className="ghost-button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-          {expanded ? "Hide exact prompt" : "Preview exact prompt"}
-        </button>
+      <div className="next-vector-chips" role="group" aria-label="Other next steps">{predicted.map(chip)}</div>
+      <details className="next-vector-more">
+        <summary>More options</summary>
+        {more.length > 0 && <div className="next-vector-chips">{more.map(chip)}</div>}
         {proposed && (
-          <button type="button" className="ghost-button" onClick={copyVector}>
-            {copied ? "Vector copied" : "Copy proposed vector"}
-          </button>
+          <p className="muted small">
+            The model wrote this vector at the end of its answer{proposed.author ? ` (${proposed.author})` : ""}. It is a proposal, not an
+            authorization: actions still ask first.
+            {proposed.readNetwork && " This run read web content, so the vector reflects the model's reading of it."}
+            {proposed.gateSummary && ` Gates as the model states them, not verified: ${proposed.gateSummary}.`}
+          </p>
         )}
-      </div>
-      {expanded && <pre className="next-vector-prompt" tabIndex={0} aria-label="Exact prompt that will be sent">{option?.prompt}</pre>}
-      <button type="submit" className="primary-button wide" disabled={!option || busy || disabled}>
-        {busy ? "Sending selected vector…" : "Start selected vector"}
-      </button>
+        {proposed && (
+          <button type="button" className="ghost-button" onClick={copyVector}>{copied ? "Vector copied" : "Copy vector"}</button>
+        )}
+        {[primary, ...predicted, ...more].map((choice) => (
+          <details key={choice.id} className="next-vector-exact">
+            <summary>Exact prompt: {choice.label}</summary>
+            <pre className="next-vector-prompt" tabIndex={0}>{choice.prompt}</pre>
+          </details>
+        ))}
+      </details>
       {error && <p className="error-text small" role="alert">{error}</p>}
-    </form>
+    </section>
   );
 }

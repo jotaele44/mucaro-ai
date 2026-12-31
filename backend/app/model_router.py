@@ -133,6 +133,9 @@ DEFAULT_LOCAL_MODEL_URL = model_settings.DEFAULT_LOCAL_MODEL_URL
 _PROBE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _PROBE_TTL_SECONDS = 5.0
 
+# Output limit for OpenAI-compatible servers, and what a requested closing block adds to it.
+MAX_OUTPUT_TOKENS = 900
+CLOSING_BLOCK_TOKENS = 600
 # Thinking tokens share this budget with the answer, so it is a ceiling, not a target length.
 ANTHROPIC_MAX_OUTPUT_TOKENS = 4096
 MODEL_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -600,16 +603,20 @@ def generate_answer(
     cfg: Settings = settings,
     ungrounded: bool = False,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> dict[str, Any]:
     """Generate an answer. ungrounded=True means no local source matched and the reply carries no evidence.
 
     attachments is the result of ``attachments.model_blocks`` for the message being answered.
+    closing_instruction is appended to the system prompt; chat uses it to ask for a next vector.
     """
     spec = get_model_provider_spec(model_provider)
     # Passed on only when set, so the grounded call shape stays exactly as it was.
     extra: dict[str, Any] = {"ungrounded": True} if ungrounded else {}
     if attachments and (attachments.get("blocks") or attachments.get("earlier")) and spec.name != "mock":
         extra["attachments"] = attachments
+    if closing_instruction:
+        extra["closing_instruction"] = closing_instruction
     if spec.name == LOCAL_PROVIDER:
         _require_model_invoke(spec, cfg)
         return _local_answer(
@@ -852,6 +859,7 @@ def _anthropic_answer(
     on_text_delta: Callable[[str], None] | None = None,
     ungrounded: bool = False,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> dict[str, Any]:
     try:
         import anthropic as sdk  # type: ignore
@@ -867,7 +875,7 @@ def _anthropic_answer(
         )
     model = model_name or os.getenv("MUCARO_AI_MODEL", MODEL_PROVIDER_SPECS["anthropic"].default_model)
     effort = anthropic_effort(model)
-    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded)
+    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded, closing_instruction)
     request: dict[str, Any] = {
         "model": model,
         "max_tokens": ANTHROPIC_MAX_OUTPUT_TOKENS,
@@ -1003,16 +1011,24 @@ def context_tokens_for(model_provider: str | None, cfg: Settings = settings) -> 
     return int(spec.context_tokens)
 
 
+def _output_tokens(closing_instruction: str) -> int:
+    """Room for the closing block on top of the answer, so asking for one does not cut the answer short."""
+    return MAX_OUTPUT_TOKENS + (CLOSING_BLOCK_TOKENS if closing_instruction else 0)
+
+
 def _build_prompt(
     query: str,
     retrieved_chunks: list[dict[str, Any]],
     conversation_context: list[dict[str, Any]],
     memory_context: list[dict[str, Any]],
     ungrounded: bool,
+    closing_instruction: str = "",
 ) -> tuple[str, str]:
     if ungrounded:
-        return build_conversation_prompt(query, conversation_context, memory_context)
-    return build_grounded_prompt(query, retrieved_chunks, conversation_context, memory_context)
+        system, user = build_conversation_prompt(query, conversation_context, memory_context)
+    else:
+        system, user = build_grounded_prompt(query, retrieved_chunks, conversation_context, memory_context)
+    return (f"{system}\n\n{closing_instruction}" if closing_instruction else system), user
 
 
 def _apply_local_instructions(system: str, user: str, cfg: Settings) -> tuple[str, str]:
@@ -1034,6 +1050,7 @@ def _local_answer(
     cfg: Settings = settings,
     ungrounded: bool = False,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> dict[str, Any]:
     local_cfg = local_model_settings(cfg)
     base_url = local_cfg["base_url"]
@@ -1042,7 +1059,7 @@ def _local_answer(
     model = _model_for_call(
         model_name, local_cfg, lambda: _probe_server(base_url, local=True)["models"]
     )
-    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded)
+    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded, closing_instruction)
     system, user = _apply_local_instructions(system, user, cfg)
     return _openai_compatible_answer(
         provider=LOCAL_PROVIDER,
@@ -1057,6 +1074,7 @@ def _local_answer(
         user=user_content_openai(user, attachments),
         retrieved_chunks=retrieved_chunks,
         on_text_delta=on_text_delta,
+        max_tokens=_output_tokens(closing_instruction),
     )
 
 
@@ -1111,10 +1129,11 @@ def _engine_answer(
     cfg: Settings = settings,
     ungrounded: bool = False,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> dict[str, Any]:
     model = _engine_model_for_call(model_name, cfg)
     timeout = engine_model_settings(cfg)["timeout_seconds"]
-    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded)
+    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded, closing_instruction)
     system, user = _apply_local_instructions(system, user, cfg)
     emitted = [False]
 
@@ -1136,6 +1155,7 @@ def _engine_answer(
             user=user_content_openai(user, attachments),
             retrieved_chunks=retrieved_chunks,
             on_text_delta=forward if on_text_delta is not None else None,
+            max_tokens=_output_tokens(closing_instruction),
         )
 
     return _with_engine(model, cfg, call, lambda: emitted[0])
@@ -1152,6 +1172,7 @@ def _remote_answer(
     cfg: Settings = settings,
     ungrounded: bool = False,
     attachments: dict[str, Any] | None = None,
+    closing_instruction: str = "",
 ) -> dict[str, Any]:
     remote_cfg = remote_model_settings(cfg)
     base_url = remote_cfg["base_url"]
@@ -1163,7 +1184,7 @@ def _remote_answer(
     )
     if not model:
         raise ModelProviderError("ERROR_REMOTE_MODEL_NOT_INSTALLED", f"No model is selected and {base_url} lists none.")
-    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded)
+    system, user = _build_prompt(query, retrieved_chunks, conversation_context, memory_context, ungrounded, closing_instruction)
     return _openai_compatible_answer(
         provider=REMOTE_PROVIDER,
         label="Remote",
@@ -1177,6 +1198,7 @@ def _remote_answer(
         user=user_content_openai(user, attachments),
         retrieved_chunks=retrieved_chunks,
         on_text_delta=on_text_delta,
+        max_tokens=_output_tokens(closing_instruction),
     )
 
 
@@ -1205,13 +1227,14 @@ def _openai_compatible_answer(
     user: str | list[dict[str, Any]],
     retrieved_chunks: list[dict[str, Any]],
     on_text_delta: Callable[[str], None] | None,
+    max_tokens: int = MAX_OUTPUT_TOKENS,
 ) -> dict[str, Any]:
     stream = on_text_delta is not None
     request_payload: dict[str, Any] = {
         "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "temperature": 0.2,
-        "max_tokens": 900,
+        "max_tokens": max_tokens,
         "stream": stream,
     }
     if stream:
@@ -1389,6 +1412,7 @@ def generate_turn(
     model_provider: str | None,
     model_name: str | None = None,
     cfg: Settings = settings,
+    closing_block: bool = False,
     use_custom_instructions: bool = False,
 ) -> dict[str, Any]:
     """One model turn that may request tools.
@@ -1397,11 +1421,13 @@ def generate_turn(
     entry may carry "tool_calls": [{"id", "name", "arguments"}] and a tool entry "call_id" and "name".
     `tools` are {"name", "description", "parameters"}. Returns the text, the requested calls (never
     executed here), and which protocol was used. The model only proposes; approval happens elsewhere.
+    closing_block leaves room for the next-vector block the system prompt asks a final answer to end with.
     """
     spec = get_model_provider_spec(model_provider)
     if spec.name not in OPENAI_COMPATIBLE_PROVIDERS:
         raise ModelProviderError("ERROR_MODEL_TOOLS_UNSUPPORTED", f"Provider {spec.name} has no tool-calling adapter.")
     _require_model_invoke(spec, cfg)
+    max_tokens = MAX_OUTPUT_TOKENS + (CLOSING_BLOCK_TOKENS if closing_block else 0)
     if use_custom_instructions and spec.name in (LOCAL_PROVIDER, ENGINE_PROVIDER):
         # The chat's own agent turn starts with its system prompt and the person's message (agent_loop.build_messages).
         if len(messages) < 2 or messages[0].get("role") != "system" or messages[1].get("role") != "user":
@@ -1416,7 +1442,7 @@ def generate_turn(
             return _tool_turn(
                 messages, tools, provider=spec.name, model=engine_model, base_url=instance.base_url,
                 api_key=instance.api_key, opener=_local_opener(), timeout=engine_timeout, code="ENGINE", label="Built-in",
-                refusal_key=(ENGINE_PROVIDER, engine_model),
+                refusal_key=(ENGINE_PROVIDER, engine_model), max_tokens=max_tokens,
             )
 
         return _with_engine(engine_model, cfg, call, lambda: False)
@@ -1439,7 +1465,7 @@ def generate_turn(
         raise ModelProviderError(f"ERROR_{code}_MODEL_NOT_INSTALLED", f"No model is selected and {base_url} lists none.")
     return _tool_turn(
         messages, tools, provider=spec.name, model=model, base_url=base_url, api_key=api_key, opener=opener,
-        timeout=provider_cfg["timeout_seconds"], code=code, label=label, refusal_key=(base_url, model),
+        timeout=provider_cfg["timeout_seconds"], code=code, label=label, refusal_key=(base_url, model), max_tokens=max_tokens,
     )
 
 
@@ -1456,6 +1482,7 @@ def _tool_turn(
     code: str,
     label: str,
     refusal_key: tuple[str, str],
+    max_tokens: int = MAX_OUTPUT_TOKENS,
 ) -> dict[str, Any]:
     """The exchange behind generate_turn, once the server, key and model are known."""
     known = {tool["name"] for tool in tools}
@@ -1469,7 +1496,7 @@ def _tool_turn(
             "model": model,
             "messages": _wire_messages(messages, native=True),
             "temperature": 0.2,
-            "max_tokens": 900,
+            "max_tokens": max_tokens,
             "stream": False,
             # Function names cannot contain dots on every server, so the wire name swaps them out.
             "tools": [
@@ -1494,7 +1521,7 @@ def _tool_turn(
             )
             wire = [{"role": "system", "content": _JSON_TOOL_INSTRUCTIONS + listing}, *wire]
         body = _chat_completion(
-            payload={"model": model, "messages": wire, "temperature": 0.2, "max_tokens": 900, "stream": False}, **common
+            payload={"model": model, "messages": wire, "temperature": 0.2, "max_tokens": max_tokens, "stream": False}, **common
         )
     result["tool_protocol"] = "native" if native else ("json" if tools else "none")
 

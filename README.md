@@ -267,14 +267,17 @@ that opens Mucaro over plain http saves the file instead; see `docs/PHONE_ACCESS
 
 ## Relaying the next vector
 
-After a finished answer Mucaro offers a next step: **Choose the next vector**, then **Start selected vector**.
-The four built-in choices ask the model to close its reply with a `NEXT VECTOR:` block (an anchor line and `→`
-steps, then `CROSS ALL T'S:`, `MAXIMIZE YIELD:` and `FINAL GATE:` rows). When a reply closes with such a block,
-that vector is listed first and one tap on **Start selected vector** sends it as your next message. **Preview
-exact prompt** shows exactly what will be sent. Each code block also has its own copy button, and **Copy
-proposed vector** copies the block alone.
+Every chat reply is asked to end with `PROCEED WITH NEXT VECTOR IN CHAT:` and a fenced, self-contained prompt for
+the next step. You do not copy or paste it: **Run next vector** under the reply starts it with one tap. Beside it are
+up to three different next steps the model suggests, each also one tap. Mucaro already holds the prompt, so your
+browser sends only a reference to it, and the chat shows one short line, **Next vector: …**, that opens to the exact
+text. If a reply has no usable block, the button reads **Continue**.
 
-A proposed vector is the model's suggestion. It is never sent for you, actions it leads to still ask first, and
+**More options** has the fixed choices, the exact prompt of every choice and **Copy vector**. When a reply was cut
+off, or it or its sources contain instruction-like text, the first tap shows the reason and the prompt, and a second
+button runs it.
+
+A proposed vector is the model's suggestion. It is never sent without your tap, actions it leads to still ask first, and
 the gate states in it are what the model wrote, not something Mucaro checked. A block that contains a line
 starting with `/` is not offered, because Mucaro reads such a line in a message as a command.
 

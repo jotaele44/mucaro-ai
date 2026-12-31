@@ -1,6 +1,6 @@
 """QA fixture for relay_qa.mjs: the real app and built interface with a scripted answerer.
 
-The built-in mock answerer only quotes sources, so it never writes a NEXT VECTOR block. This launcher
+The built-in mock answerer only quotes sources, so it never writes a next-vector block. This launcher
 wraps it: every cited answer is delayed a little (so a run can be watched from another conversation)
 and closed with a fixed block. Everything else is the shipped service. Data goes to a throwaway
 directory, never to the checkout's data/.
@@ -28,26 +28,25 @@ from backend.app.ingestion import ingest_file
 from backend.app.main import create_app
 
 ANCHORS = ("VERIFY SOURCE LINEAGE CHUNK IDENTITY", "CLOSE SOURCE LINEAGE CHUNK IDENTITY", "CERTIFY SOURCE LINEAGE CHUNK IDENTITY")
-BLOCK = """NEXT VECTOR:
-{anchor}
-→ RECOMPUTE THE SHA-256 SOURCE IDENTITY
-→ CONFIRM EVERY STABLE CHUNK ID
-→ INDEPENDENT EVIDENCE QA
+BLOCK = """PURPOSE: RESUME
+OBJECTIVE: {anchor}
+CHECKPOINT: SOURCE_INGESTED
 
-CROSS ALL T'S:
-CHECK_ACCURACY→COMPLETENESS→CONSISTENCY
-→ CHALLENGE_ASSUMPTIONS→TEST_FAILURE_MODES
-→ RESOLVE_CONTRADICTIONS→CONFIRM
+PRESERVE:
+  INGESTED_SOURCE: IMMUTABLE
+  LOCAL_VALIDATION: PASS_BOUNDED
 
-MAXIMIZE YIELD:
-REUSE THE INGESTED SOURCE
-→ NO_BULK_DOWNLOADS
-→ NO_UNAUTHORIZED_PRODUCTION_WRITES
+EXECUTE:
+  - RECOMPUTE THE SHA-256 SOURCE IDENTITY
+  - CONFIRM EVERY STABLE CHUNK ID
+  - RUN INDEPENDENT EVIDENCE QA
 
-FINAL GATE:
-LINEAGE IDENTITY = OPEN
-LOCAL VALIDATION = PASS_BOUNDED
-PRODUCTION = WITHHELD"""
+PROHIBIT:
+  - PRODUCTION_WRITES
+
+ALTERNATIVES:
+  - List every unresolved source lineage item
+  - Compare two source lineage checks"""
 
 
 def main() -> int:
@@ -65,7 +64,9 @@ def main() -> int:
         if retrieved_chunks:
             block = BLOCK.format(anchor=ANCHORS[answered["count"] % len(ANCHORS)])
             answered["count"] += 1
-            result["answer"] = f"{result['answer']}\n\n```text\n{block}\n```"
+            if "cut off" in query:
+                result["stop_reason"] = "max_tokens"  # a flagged vector: the review step
+            result["answer"] = f"{result['answer']}\n\nPROCEED WITH NEXT VECTOR IN CHAT:\n\n```yaml\n{block}\n```"
         return result
 
     model_router._mock_answer = scripted

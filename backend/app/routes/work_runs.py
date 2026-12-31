@@ -12,7 +12,7 @@ from ..attachments import MAX_PDF_BYTES, AttachmentError, attachment_file, list_
 from ..conversations import ConversationMessageEditError, edit_conversation_message, get_conversation
 from ..db import get_payload, list_payloads, list_payloads_page
 from ..main import api_error, read_limited_upload
-from ..models import MessageEditRequest, MessageRequest, RunEditRequest
+from ..models import MessageEditRequest, MessageRequest, NextVectorStartRequest, RunEditRequest
 from ..work_runs import (
     RunError,
     astream_run_events,
@@ -25,6 +25,7 @@ from ..work_runs import (
     resume_run,
     retry_run,
     run_envelope,
+    start_next_vector,
     stop_run,
     submit_message,
 )
@@ -51,6 +52,22 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                 interrupt=req.interrupt,
                 dismiss_pending_question=req.dismiss_pending_question,
                 attachment_ids=req.attachment_ids,
+                cfg=cfg,
+            )
+        except RunError as exc:
+            raise run_error(exc) from exc
+
+    @app.post("/conversations/{conversation_id}/next-vector")
+    def post_next_vector(conversation_id: str, req: NextVectorStartRequest, _auth: dict = Depends(require_auth)) -> dict:
+        """Start a next vector this chat was offered. The server reads the prompt from the stored proposal."""
+        try:
+            return start_next_vector(
+                conversation_id,
+                req.run_id,
+                req.vector_sha256,
+                choice=req.choice,
+                options=req.options.model_dump(),
+                idempotency_key=req.idempotency_key,
                 cfg=cfg,
             )
         except RunError as exc:

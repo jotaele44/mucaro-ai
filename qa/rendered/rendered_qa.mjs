@@ -1005,10 +1005,16 @@ async function agentScenario(browser, base, viewport, profile, axeResults) {
       await page.getByRole("tab", { name: /^Approvals/ }).click();
       const again = page.locator('[data-testid="agent-approval"][data-stage="proposed"]').first();
       await again.waitFor();
+      const declined = page.waitForResponse((response) => response.request().method() === "POST" && /\/tools\/requests\/[^/]+\/deny$/.test(new URL(response.url()).pathname));
       await again.getByRole("button", { name: /^Decline / }).click();
+      const declinedId = new URL((await declined).url()).pathname.split("/").at(-2);
+      // The stopped task above already left a closed row, so look for this action: the newest closed row, by its status.
+      const declinedShown = await appears(page.locator('[data-testid="agent-approval"][data-stage="closed"]').first().locator(".status-denied"));
+      const decided = await (await fetch(`${base}/agent/approvals`)).json();
+      const declinedRecord = decided.closed.find((call) => call.tool_call_id === declinedId);
       check("a declined action is closed and never runs", viewport,
-        (await appears(page.locator('[data-testid="agent-approval"][data-stage="closed"]').first())) &&
-          (await (await fetch(`${base}/agent/approvals`)).json()).proposed.every((call) => call.conversation_id !== chatId));
+        declinedShown && declinedRecord?.status === "DENIED" && !declinedRecord.executed_at && decided.proposed.every((call) => call.conversation_id !== chatId),
+        `shown=${declinedShown}, record=${declinedRecord?.status}, waiting=${decided.proposed.length}`);
 
       // Activity: the model, tools and sources each task's record holds, and the audit log.
       await page.getByRole("tab", { name: /^Activity/ }).click();
@@ -1123,8 +1129,10 @@ async function stopSampling(page) {
   const first = seen[0];
   const last = seen[seen.length - 1];
   const distance = first ? Math.hypot(last.x - first.x, last.y - first.y) : 0;
+  // The longest wait for a frame, and when it began: a jump with a long gap is a page that stopped drawing.
+  const gap = rows.slice(1).reduce((worst, row, i) => (row.t - rows[i].t > worst.ms ? { ms: row.t - rows[i].t, at: rows[i].t - rows[0].t } : worst), { ms: 0, at: 0 });
   return {
-    rows, seen, distance, frames: moving.length,
+    rows, seen, distance, gap, frames: moving.length,
     // Pixels per millisecond: a slow frame covers more ground without being a jump.
     speed: Math.max(0, ...moves.map((move) => move.d / Math.max(move.dt, 8))),
     largest: Math.max(0, ...moves.map((move) => move.d)),
@@ -1134,7 +1142,7 @@ async function stopSampling(page) {
   };
 }
 
-const flightSummary = (run) => `${run.frames} moving frames over ${Math.round(run.time)}ms, ${Math.round(run.distance)}px, largest step ${Math.round(run.largest)}px, fastest ${run.speed.toFixed(2)}px/ms`;
+const flightSummary = (run) => `${run.frames} moving frames over ${Math.round(run.time)}ms, ${Math.round(run.distance)}px, largest step ${Math.round(run.largest)}px, fastest ${run.speed.toFixed(2)}px/ms, longest gap ${Math.round(run.gap.ms)}ms at ${Math.round(run.gap.at)}ms`;
 
 // Every visible control still receives a click at its middle, and the resting owl's box touches none of them.
 async function owlBlocks(page) {
@@ -1282,8 +1290,7 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       await owlAt(page, home);
       await startSampling(page);
       await page.locator(phone ? ".brand-inline" : ".brand-home").click();
-      await page.waitForTimeout(420);
-      await shot(page, viewport, "owl-flight-to-home");
+      // No screenshot here: taking one can hold up the frames being measured. The next flight Home is the pictured one.
       await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch", null, { timeout: 5000 });
       await page.waitForTimeout(200);
       const toHome = await stopSampling(page);
@@ -1310,7 +1317,25 @@ async function companionScenario(browser, base, viewport, profile, axeResults) {
       check("Home to Chat is one continuous flight", viewport, toChat.frames >= 8 && toChat.speed < 4 && toChat.opaque, flightSummary(toChat));
       check("exactly one owl shows in every frame on the way to Chat", viewport, toChat.one, `none in ${toChat.missing}, two in ${toChat.double} of ${toChat.rows.length}`);
 
+      // WebKit can stop drawing for over a second when Home first opens. The owl waits it out and then flies.
+      await startSampling(page);
+      await page.waitForTimeout(100); // sampled frames before the stop, so the stop itself is measured
+      await page.locator(phone ? ".brand-inline" : ".brand-home").evaluate((brand) => {
+        brand.click();
+        const start = performance.now();
+        while (performance.now() - start < 1400);
+      });
+      await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch", null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      const late = await stopSampling(page);
+      check("a page that stops drawing as Home opens delays the flight and does not skip it", viewport,
+        late.gap.ms >= 1300 && late.frames >= 8 && late.speed < 4 && late.opaque && late.one, flightSummary(late));
+      await page.getByRole("button", { name: "Open Chat" }).click();
+      await owlAt(page, home);
+
       await page.locator(phone ? ".brand-inline" : ".brand-home").click();
+      await page.waitForTimeout(420);
+      await shot(page, viewport, "owl-flight-to-home");
       await page.waitForFunction(() => document.querySelector(".app").dataset.owlLaunch === "large-launch");
       await page.getByRole("button", { name: "Open Mucarito Agent" }).click();
       check("Home's Agent control opens the agent, with the owl on its perch", viewport, (await owlAt(page, "agent"))?.ok);
@@ -2703,8 +2728,8 @@ async function shareScenario(browser, base) {
   });
 }
 
-// Selector-specific rendered controls: selection is inert, submit is single-shot,
-// draft is preserved, failures retain the chooser, and all actions remain ask-first.
+// One-tap next steps without a model vector (the mock writes none): reading is inert, a tap is single-shot,
+// the draft is preserved, failures keep the choices, and all actions remain ask-first.
 async function nextVectorScenario(browser, base, viewport, contextOptions) {
   const context = await browser.newContext({ ...contextOptions, baseURL: base });
   const page = await context.newPage();
@@ -2713,23 +2738,23 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
     await page.getByLabel("Message Mucaro").waitFor();
     await send(page, "How does source lineage work?");
     await waitRunState(page, "COMPLETED");
-    const chooser = page.getByRole("form", { name: "Suggested next steps" });
+    const chooser = page.getByRole("region", { name: "Suggested next steps" });
     await chooser.waitFor({ timeout: 15000 });
     const before = await page.locator("article.run").count();
-    await chooser.getByRole("radio", { name: "Investigate unresolved gaps" }).check();
-    check("next-vector radio does not submit", viewport, await page.locator("article.run").count() === before);
+    check("next-vector falls back to Continue when no vector was written", viewport, await chooser.getByRole("button", { name: /^Continue/ }).count() === 1);
     const draft = "Unsent draft must survive the selected vector";
     await page.getByLabel("Message Mucaro").fill(draft);
-    await chooser.getByRole("button", { name: "Preview exact prompt" }).click();
-    const preview = await chooser.locator(".next-vector-prompt").innerText();
+    await chooser.getByText("More options").click();
+    await chooser.getByText("Exact prompt: Investigate unresolved gaps").click();
+    const preview = await chooser.locator(".next-vector-exact[open] .next-vector-prompt").innerText();
+    check("next-vector reading a prompt does not submit", viewport, await page.locator("article.run").count() === before);
     check("next-vector exact prompt preview", viewport, preview.includes("Investigate unresolved gaps") && preview.includes("How does source lineage work?"));
     check("next-vector preview preserves draft", viewport, await page.getByLabel("Message Mucaro").inputValue() === draft);
     await page.reload();
     await chooser.waitFor({ timeout: 15000 });
     check("next-vector composer draft survives page reload", viewport, await page.getByLabel("Message Mucaro").inputValue() === draft);
-    await chooser.getByRole("radio", { name: "Investigate unresolved gaps" }).check();
     // Same JavaScript task, two clicks: second must be ignored by synchronous in-flight guard.
-    await chooser.getByRole("button", { name: "Start selected vector" }).evaluate((button) => {
+    await chooser.getByRole("button", { name: "Investigate unresolved gaps" }).evaluate((button) => {
       button.click();
       button.click();
     });
@@ -2738,6 +2763,9 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
     const runs = page.locator("article.run");
     check("rapid double click submits exactly one vector", viewport, await runs.count() === before + 1);
     const last = runs.last();
+    const line = await last.locator(".user-bubble").innerText();
+    check("sent next step shows as one short line", viewport, line.includes("Investigate unresolved gaps") && !line.includes("How does source lineage work?"));
+    await last.locator(".vector-line > summary").click();
     const prompt = await last.locator(".user-bubble").innerText();
     check("selected vector maps to correct prompt", viewport, prompt.includes("Investigate unresolved gaps") && prompt.includes("How does source lineage work?"));
     check("selected vector runs in ask-first mode", viewport, (await last.locator(".mode-tag").count()) === 0);
@@ -2748,23 +2776,23 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
     check("vector visible in canonical run feed", viewport, apiRuns === before + 1);
     check("vector preserves unsent composer draft", viewport, await page.getByLabel("Message Mucaro").inputValue() === draft);
     await waitRunState(page, "COMPLETED");
-    const nextChooser = page.getByRole("form", { name: "Suggested next steps" });
+    const nextChooser = page.getByRole("region", { name: "Suggested next steps" });
     await nextChooser.waitFor();
     await page.route("**/conversations/*/messages", (route) => route.fulfill({
       status: 503, contentType: "application/json",
       body: JSON.stringify({ detail: { status: "ERROR_TEST_INJECTED", detail: "simulated submission failure" } }),
     }));
-    await nextChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await nextChooser.getByRole("button", { name: /^Continue/ }).click();
     await nextChooser.getByRole("alert").waitFor();
     check("failed submission leaves chooser and draft for retry", viewport,
       (await nextChooser.count()) === 1 && (await page.getByLabel("Message Mucaro").inputValue()) === draft);
     await page.unroute("**/conversations/*/messages");
     const prior = await page.locator("article.run").count();
-    await nextChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await nextChooser.getByRole("button", { name: /^Continue/ }).click();
     await page.waitForFunction((n) => document.querySelectorAll("article.run").length >= n, prior + 1, { timeout: 20000 });
     check("explicit retry submits after temporary failure", viewport, (await page.locator("article.run").count()) === prior + 1);
     await waitRunState(page, "COMPLETED");
-    const ambiguousChooser = page.getByRole("form", { name: "Suggested next steps" });
+    const ambiguousChooser = page.getByRole("region", { name: "Suggested next steps" });
     await ambiguousChooser.waitFor();
     const beforeAmbiguous = await page.locator("article.run").count();
     // Query the canonical durable ledger: rendered cards alone can hide a
@@ -2792,7 +2820,7 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
         body: JSON.stringify({ detail: { status: "ERROR_LOST_ACK", detail: "response lost after server accepted request" } }),
       });
     });
-    await ambiguousChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await ambiguousChooser.getByRole("button", { name: /^Continue/ }).click();
     await ambiguousChooser.getByRole("alert").waitFor();
     await page.unroute("**/conversations/*/messages");
     const acceptedLedger = await durableRunIds();
@@ -2801,7 +2829,7 @@ async function nextVectorScenario(browser, base, viewport, contextOptions) {
       retryKey = route.request().postDataJSON()?.idempotency_key;
       await route.continue();
     });
-    await ambiguousChooser.getByRole("button", { name: "Start selected vector" }).click();
+    await ambiguousChooser.getByRole("button", { name: /^Continue/ }).click();
     await page.waitForFunction((count) => document.querySelectorAll("article.run").length >= count, beforeAmbiguous + 1, { timeout: 20000 });
     const finalLedger = await durableRunIds();
     check("lost-acknowledgement retry keeps identical idempotency key", viewport,

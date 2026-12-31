@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import model_router
 from backend.app.main import create_app
+from backend.app.next_vector import RELAY_FORMAT_INSTRUCTION
 from backend.app.personalization import PersonalizationError, RevisionConflict, read_instructions, save_instructions
 from backend.tests.test_api import make_settings
 
@@ -151,6 +152,28 @@ def test_only_the_chat_turn_of_a_local_model_gets_the_instructions(tmp_path: Pat
     with pytest.raises(model_router.ModelProviderError) as shape:
         model_router.generate_turn(MESSAGES[1:], [], model_provider="builtin_engine", cfg=cfg, use_custom_instructions=True)
     assert shape.value.status == "ERROR_CUSTOM_INSTRUCTIONS_CONTEXT"
+
+
+def test_instructions_and_the_next_vector_request_reach_a_local_model_together(
+    tmp_path: Path, prompts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = make_settings(tmp_path)
+    save_instructions("Prefer Spanish.", True, 0, cfg)
+    room = model_router.MAX_OUTPUT_TOKENS + model_router.CLOSING_BLOCK_TOKENS
+    for answer in (model_router._local_answer, model_router._engine_answer):
+        sent = answer("Hi", [], **_answer_args(cfg), closing_instruction=RELAY_FORMAT_INSTRUCTION)
+        assert RELAY_FORMAT_INSTRUCTION in sent["system"] and "never grant permissions" in sent["system"]
+        assert "Prefer Spanish." in sent["user"]
+        assert sent["max_tokens"] == room
+    monkeypatch.setattr(model_router, "_tool_turn", lambda messages, tools, **kw: {"messages": messages, **kw})
+    messages = [{"role": "system", "content": RELAY_FORMAT_INSTRUCTION}, MESSAGES[1]]
+    for provider in ("openai_compatible_local", "builtin_engine"):
+        turn = model_router.generate_turn(
+            messages, [], model_provider=provider, cfg=cfg, closing_block=True, use_custom_instructions=True
+        )
+        assert turn["messages"][0]["content"].startswith(RELAY_FORMAT_INSTRUCTION)
+        assert "Prefer Spanish." in turn["messages"][1]["content"]
+        assert turn["max_tokens"] == room
 
 
 def test_a_damaged_file_is_an_error_and_is_never_overwritten(tmp_path: Path, prompts: None) -> None:

@@ -40,6 +40,8 @@ FINAL GATE:
 <gate name> = <claimed state>
 ```
 
+This is the form in the frozen recording, and it is still read. Chats now ask for a second form with the same role, a self-contained prompt fenced under `PROCEED WITH NEXT VECTOR IN CHAT:`; see `docs/NEXT_VECTOR_SELECTOR_CONTRACT.md`.
+
 `NEXT VECTOR` opens the block and needs an anchor or a step. The other sections are optional, headers are upper case, a step starts with an arrow, and `FINAL GATE` / `FINAL RELEASE` rows are either `NAME = STATE` or a bare token such as `PRODUCTION_DEPLOYMENT_WITHHELD`.
 
 ## Binding invariants
@@ -50,7 +52,7 @@ FINAL GATE:
 4. A proposed vector is data. It never submits a message, approves a tool call, or changes a gate. Starting it is one explicit operator action through the ask-first `work_runs` path (`docs/GOAL_PLAN_EXECUTION_ENTRY_V1.md`, rule 8 and case N14).
 5. A relayed vector is a user message, and `work_runs` reads a user-message line that starts with `/` as a slash command. A block with such a line is rejected whole, and so is a block containing any character `str.splitlines()` breaks a line at other than a newline, so model output cannot create a tool request by being relayed (INV-014).
 6. Gate rows in a block are the model's claims. They are stored with `verified: false` and feed no execution gate.
-7. Injection-detector verdicts stay advisory: a flagged proposal is shown with its reason and is never the default choice; nothing is executed or hidden because of a verdict.
+7. Injection-detector verdicts stay advisory: a flagged proposal is shown with its reason and exact text, and takes a second, separate tap; nothing is executed or hidden because of a verdict.
 8. A block that only repeats the vector its own prompt relayed is an echo, not a next vector, and proposes nothing. The built-in mock answerer quotes its query, so this is what keeps it from "proposing" what it was just sent.
 9. A scripted or mock answer that contains a block is fixture text. It proves the mechanism, not that any model writes the block.
 10. UI presence never proves backend capability; a successful command is not a certification PASS.
@@ -70,17 +72,18 @@ FINAL GATE:
 
 | Piece | Where |
 |---|---|
-| Block grammar, bounded parser, proposal record, relay prompt | `backend/app/next_vector.py` |
+| Both block forms, bounded parser, proposal record, alternatives, relay prompt | `backend/app/next_vector.py` |
 | `next_vector` run event after an answer that closes with a valid block; a visible warning for a rejected one | `backend/app/work_runs.py` (`_next_vector_events`) |
 | Thread status per conversation (working, waiting on the operator, newest result, vector ready) | `backend/app/work_runs.py` (`conversation_activity`), `GET /conversations`, `GET /conversations/activity` |
-| Picker offers the proposed vector first, with provenance, claimed gates, exact prompt preview and copy | `frontend/src/nextVectorOptions.js`, `frontend/src/components/NextVectorPicker.jsx` |
-| Reply-format contract on every relayed prompt, one sentence shared by both languages | `RELAY_FORMAT_INSTRUCTION` in `next_vector.py` and `nextVectorOptions.js` |
+| One-tap start by reference, with the source vector recorded on the new run | `backend/app/work_runs.py` (`start_next_vector`), `POST /conversations/{id}/next-vector` |
+| One main button for the proposed vector, one-tap alternatives, and provenance, claimed gates, exact prompts and copy under More options | `frontend/src/nextVectorOptions.js`, `frontend/src/components/NextVectorPicker.jsx` |
+| Reply-format contract in the system prompt of every chat turn | `RELAY_FORMAT_INSTRUCTION` in `next_vector.py`, added by `work_runs.py` |
 | Copy control on every fenced block | `frontend/src/components/RichText.jsx` |
 | Conversation-list markers, menu marker on phones, per-browser record of seen results | `frontend/src/threadActivity.js`, `frontend/src/App.jsx` |
 
-How a relay runs: a run completes; if its answer closes with a valid block the service appends a `next_vector` event; the picker lists that vector first and preselects it unless it is flagged; **Start selected vector** sends the previewed prompt as the next message in ask-first mode; the answer to that message closes with the next block. A first typed message carries no reply-format contract, so the first block appears after the first relayed choice.
+How a relay runs: a run completes; if its answer closes with a valid block the service appends a `next_vector` event; **Run next vector** starts it with one tap (two when it is flagged), by reference, as an ask-first message; the answer to that message closes with the next block. Every chat turn carries the reply-format contract, so a first typed message gets a vector too.
 
-The relay lives on the conversation run bus (`POST /conversations/{id}/messages`), which the browser interface uses. `mucaro conversations ask` and `POST /conversations/{id}/ask` answer through the older direct path and do not produce proposals.
+The relay lives on the conversation run bus (`POST /conversations/{id}/messages` and `/next-vector`), which the browser interface uses. `mucaro conversations ask` and `POST /conversations/{id}/ask` answer through the older direct path and do not produce proposals.
 
 ## State
 
@@ -96,9 +99,9 @@ All 14 certification rows are `OPEN`. Nothing in this change was exercised with 
 
 Open rows, in dependency order:
 
-1. **VRL-002** — the reply-format contract reaches a model only inside relayed prompts, and no local, remote or Anthropic model has been run against it. Closing it needs a live-model evaluation of block adherence and a decision on a conversation-level contract in the system prompt.
+1. **VRL-002** — the reply-format contract is in the system prompt of every chat turn, but no local, remote or Anthropic model has been run against it. Closing it needs a live-model evaluation of block adherence.
 2. **VRL-010** — every network action in chat waits for an approval, so an unattended conversation parks at `AWAITING_APPROVAL`. Run-scoped permission leases, Autopilot budgets and the supervisor-queue primitives exist but are not connected to conversation runs.
-3. **VRL-013** — no per-conversation ledger of frozen baselines, no link from a relayed run back to the proposal it started from, and the model sees a compacted summary plus at most 8 recent turns of 320 characters.
+3. **VRL-013** — no per-conversation ledger of frozen baselines, and the model sees a compacted summary plus at most 8 recent turns of 320 characters.
 4. **VRL-012** — claimed gates are displayed, not compared with execution-entry gate evidence or receipts.
 5. **VRL-009** — conversations cannot be pinned.
 

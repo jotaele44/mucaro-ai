@@ -1,3 +1,5 @@
+import { fallbackLabel } from "./nextVectorOptions.js";
+
 // Derive a renderable view of one work run from its ordered event log.
 // Tool state always comes from tool_call / tool_result events (records), never from answer prose.
 
@@ -21,6 +23,8 @@ export function deriveRun(run, events) {
     runId: run.run_id,
     conversationId: run.conversation_id,
     prompt: run.prompt,
+    // Set when a tap on a suggested next step sent this message: the chat shows this line instead of the prompt.
+    vectorLabel: run.vector_ref?.label || fallbackLabel(run.prompt),
     attachments: run.attachments || [],
     mode: run.mode,
     state: run.state,

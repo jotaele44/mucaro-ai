@@ -320,6 +320,37 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
     if (node) stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
   }
 
+  /** Show a run that was just accepted and keep following it. */
+  async function showSubmitted(id, result) {
+    stick.current = true;
+    if (result.run.state !== "QUEUED") {
+      await loadRun(result.run.run_id);
+      follow(result.run.run_id, 0);
+    }
+    const runList = await api.conversationRuns(id);
+    setSummaries(runList.runs);
+    onConversationsChanged(); // the thread list shows this conversation as working at once
+  }
+
+  /** One tap on a suggested next step. A proposed vector goes by reference; a fixed choice is an ordinary message. */
+  async function startNextStep(choice, idempotencyKey) {
+    // Choosing a next step is not tool approval: both paths run ask-first.
+    if (!choice.ref) return send(choice.prompt, "ask", idempotencyKey);
+    setError(null);
+    try {
+      const result = await api.startNextVector(conversationId, {
+        ...choice.ref,
+        idempotency_key: idempotencyKey,
+        options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() },
+      });
+      await showSubmitted(conversationId, result);
+      announce("Next vector started.");
+    } catch (err) {
+      setError(err);
+      throw err;
+    }
+  }
+
   async function send(prompt, modeOverride = null, suppliedIdempotencyKey = null, files = []) {
     setError(null);
     try {
@@ -340,16 +371,7 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
       const result = await api.sendMessage(id, { prompt, mode: modeOverride || mode, idempotency_key: key, attachment_ids: attachmentIds, options: { ...defaultOptions, ...chatModel, system_offline: !isDeviceOnline() } });
       // Switch to a new conversation only after its first run exists, so the reload sees and follows it.
       if (creating) onConversationCreated(id);
-      else {
-        stick.current = true;
-        if (result.run.state !== "QUEUED") {
-          await loadRun(result.run.run_id);
-          follow(result.run.run_id, 0);
-        }
-        const runList = await api.conversationRuns(id);
-        setSummaries(runList.runs);
-        onConversationsChanged(); // the thread list shows this conversation as working at once
-      }
+      else await showSubmitted(id, result);
       announce(result.run.state === "QUEUED" ? "Message queued." : "Message sent.");
     } catch (err) {
       setError(err);
@@ -539,11 +561,10 @@ export function ChatView({ reconnect = 0, conversationId, onConversationCreated,
           <NextVectorPicker
             key={views[views.length - 1].runId}
             request={views[views.length - 1].prompt}
-            // The vector this run's answer closed with, if any: offered first, sent only by Start.
+            // The vector this run's answer closed with, if any. Nothing is sent until the person taps it.
             proposal={views[views.length - 1].nextVector}
             announce={announce}
-            // Follow-up selection is not tool approval. Use the canonical ask-first mode.
-            onStart={(prompt, idempotencyKey) => send(prompt, "ask", idempotencyKey)}
+            onStart={startNextStep}
           />
         )}
         {error && (
