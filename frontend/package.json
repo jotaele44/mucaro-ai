@@ -10,7 +10,7 @@
     "test:next-vectors": "node --test tests/nextVectorOptions.test.mjs tests/threadActivity.test.mjs tests/resultViews.test.mjs tests/notifications.test.mjs tests/subagentFeed.test.mjs tests/modelPulls.test.mjs tests/modelApi.test.mjs tests/uiUniqueness.test.mjs tests/cri.test.mjs tests/agentView.test.mjs tests/queueHandoff.test.mjs tests/companionPerch.test.mjs tests/mucaritoInteraction.test.mjs tests/responseWork.test.mjs tests/homeFortPerch.test.mjs tests/homeDock.test.mjs tests/modelRuntimeStatus.test.mjs"
   },
   "dependencies": {
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "vite": "8.4.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
